@@ -1,1 +1,137 @@
-# FoG_raspberrypi
+# WiT IMU Bluetooth Data Visualization
+
+A web-based real-time visualization system for WiT Motion BWT901BLE5.0 IMU devices running on Raspberry Pi.
+
+## Features
+
+- **Real-time Data Streaming**: Connect to WiT IMU via Bluetooth Low Energy (BLE)
+- **Comprehensive Data Visualization**: Display accelerometer, gyroscope, Euler angles, magnetic field, and quaternion data
+- **Interactive Web Interface**: Modern, responsive web UI with real-time charts
+- **Multiple Data Streams**: Simultaneously visualize all IMU sensor data
+
+## Hardware Requirements
+
+- Raspberry Pi (any model with Bluetooth support)
+- WiT Motion BWT901BLE5.0 IMU device
+- Internet connection (for initial package installation)
+
+## Software Requirements
+
+- Python 3.7 or higher
+- Bluetooth support enabled on Raspberry Pi
+- pip (Python package manager)
+
+## Installation
+
+1. **Clone or download this repository** to your Raspberry Pi
+
+2. **Install system dependencies** (if not already installed):
+   ```bash
+   sudo apt-get update
+   sudo apt-get install -y python3-pip python3-venv bluetooth bluez
+   ```
+
+3. **Virtual environment is already set up!** The `venv/` directory contains all dependencies.
+
+   If you need to recreate it or install dependencies manually:
+   ```bash
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+## Usage
+
+1. **Make sure your WiT IMU device is powered on** and in range of your Raspberry Pi
+
+2. **Activate the virtual environment and start the web server**:
+   
+   **Option 1: Using the run script (easiest)**:
+   ```bash
+   ./run.sh
+   ```
+   
+   **Option 2: Manual activation**:
+   ```bash
+   source venv/bin/activate
+   python3 app.py
+   ```
+
+3. **Open your web browser** and navigate to:
+   ```
+   http://<raspberry-pi-ip-address>:8080
+   ```
+   Or if accessing from the Raspberry Pi itself:
+   ```
+   http://localhost:8080
+   ```
+   
+   **Note:** Port 8080 is used instead of 5000 to avoid conflicts with macOS AirPlay Receiver.
+
+4. **Click "Connect to Device"** button on the web interface
+
+5. The system will automatically scan for and connect to your WiT IMU device
+
+6. **View real-time data** in the various charts and data displays
+
+## Web Interface
+
+The web interface displays:
+
+- **Accelerometer (g)**: X, Y, Z acceleration values
+- **Gyroscope (°/s)**: Angular velocity around X, Y, Z axes
+- **Euler Angles (°)**: Roll, Pitch, Yaw orientation angles
+- **Magnetic Field (μT)**: X, Y, Z magnetic field strength
+- **Quaternion**: W, X, Y, Z quaternion values for orientation
+
+Each sensor has:
+- A real-time line chart showing the last 50 data points
+- Current numerical values displayed below the chart
+
+## Troubleshooting
+
+### Device Not Found
+- Ensure the WiT IMU is powered on
+- Check that Bluetooth is enabled on your Raspberry Pi: `sudo systemctl status bluetooth`
+- Make sure the device is within range (typically 10 meters)
+- Try restarting the Bluetooth service: `sudo systemctl restart bluetooth`
+
+### Connection Issues
+- Check that no other application is using the Bluetooth device
+- Ensure you have proper permissions (may need to run with `sudo` on some systems)
+- Verify the device name contains "WT" or "BWT901" (check device_model.py for scanning logic)
+
+### Web Interface Not Loading
+- Check that the Flask server is running and no errors are displayed
+- Verify the Raspberry Pi's IP address: `hostname -I`
+- Ensure port 5000 is not blocked by firewall
+- Try accessing from the Raspberry Pi itself first: `http://localhost:5000`
+
+## Project Structure
+
+```
+FoG_raspberrypi/
+├── app.py                 # Flask web server with WebSocket support
+├── device_model.py        # WiT IMU BLE device communication class
+├── templates/
+│   └── index.html        # Web interface with charts
+├── requirements.txt      # Python dependencies
+└── README.md            # This file
+```
+
+## Technical Details
+
+- **Backend**: Flask with Flask-SocketIO for WebSocket communication
+- **Frontend**: HTML5, CSS3, JavaScript with Chart.js for visualization
+- **BLE Communication**: Uses `bleak` library for Bluetooth Low Energy
+- **Data Protocol**: Implements WiT Motion's proprietary BLE protocol
+
+## License
+
+This project uses code from the [WITMOTION/WitBluetooth_BWT901BLE5_0](https://github.com/WITMOTION/WitBluetooth_BWT901BLE5_0) repository for device communication.
+
+## References
+
+- [WiT Motion BWT901BLE5.0 SDK](https://github.com/WITMOTION/WitBluetooth_BWT901BLE5_0)
+- [Bleak Documentation](https://bleak.readthedocs.io/)
+- [Flask-SocketIO Documentation](https://flask-socketio.readthedocs.io/)

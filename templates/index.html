@@ -1,0 +1,689 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WiT IMU Data Visualization</title>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        .header {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        h1 {
+            color: #667eea;
+            font-size: 2em;
+        }
+
+        .status {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .status-indicator {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #ccc;
+            animation: pulse 2s infinite;
+        }
+
+        .status-indicator.connected {
+            background: #4caf50;
+        }
+
+        .status-indicator.connecting {
+            background: #ff9800;
+        }
+
+        .status-indicator.error {
+            background: #f44336;
+        }
+
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+
+        .controls {
+            display: flex;
+            gap: 10px;
+        }
+
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 14px;
+            font-weight: 600;
+            transition: all 0.3s;
+            color: white;
+            min-width: 100px;
+        }
+
+        .btn-primary {
+            background: #667eea;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #5568d3;
+            transform: translateY(-2px);
+        }
+
+        .btn-danger {
+            background: #f44336;
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #d32f2f;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
+            gap: 20px;
+            margin-bottom: 20px;
+        }
+
+        .card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .card h2 {
+            color: #667eea;
+            margin-bottom: 15px;
+            font-size: 1.3em;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+            width: 100%;
+        }
+
+        .data-display {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 15px;
+        }
+
+        .data-item {
+            background: #f5f5f5;
+            padding: 10px;
+            border-radius: 5px;
+            text-align: center;
+        }
+
+        .data-label {
+            font-size: 0.9em;
+            color: #666;
+            margin-bottom: 5px;
+        }
+
+        .data-value {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #333;
+        }
+
+        .message {
+            padding: 10px;
+            border-radius: 5px;
+            margin-top: 10px;
+            display: none;
+        }
+
+        .message.info {
+            background: #e3f2fd;
+            color: #1976d2;
+        }
+
+        .message.error {
+            background: #ffebee;
+            color: #c62828;
+        }
+
+        .message.success {
+            background: #e8f5e9;
+            color: #2e7d32;
+        }
+
+        .device-item {
+            padding: 12px;
+            margin: 8px 0;
+            background: #f5f5f5;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.3s;
+            border: 2px solid transparent;
+        }
+
+        .device-item:hover {
+            background: #e3f2fd;
+            border-color: #667eea;
+        }
+
+        .device-name {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 4px;
+        }
+
+        .device-address {
+            font-size: 0.9em;
+            color: #666;
+            font-family: monospace;
+        }
+
+        .device-rssi {
+            font-size: 0.85em;
+            color: #999;
+            margin-top: 4px;
+        }
+
+        @media (max-width: 768px) {
+            .grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .header {
+                flex-direction: column;
+                align-items: flex-start;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div>
+                <h1>WiT IMU Data Visualization</h1>
+                <div class="status">
+                    <span class="status-indicator" id="statusIndicator"></span>
+                    <span id="statusText">Disconnected</span>
+                </div>
+                <div class="message" id="message"></div>
+            </div>
+            <div class="controls">
+                <button class="btn btn-primary" id="connectBtn" onclick="startScan()" style="min-width: 150px;">Scan & Connect</button>
+                <button class="btn btn-primary" id="showDevicesBtn" onclick="showDeviceList()" style="min-width: 120px;">Show Devices</button>
+                <button class="btn btn-danger" id="disconnectBtn" onclick="disconnectDevice()" style="min-width: 120px;">Disconnect</button>
+            </div>
+        </div>
+
+        <!-- Device Selection Modal -->
+        <div class="card" id="deviceListCard" style="display: none; margin-bottom: 20px;">
+            <h2>Available BLE Devices</h2>
+            <p>Click on a device to connect, or use "Scan & Connect" for auto-detection</p>
+            <div id="deviceList" style="max-height: 300px; overflow-y: auto;">
+                <p style="text-align: center; color: #666;">No devices found. Click "Scan & Connect" to discover devices.</p>
+            </div>
+            <button class="btn btn-primary" onclick="hideDeviceList()" style="margin-top: 10px;">Close</button>
+        </div>
+
+        <div class="grid">
+            <!-- Accelerometer -->
+            <div class="card">
+                <h2>Accelerometer (g)</h2>
+                <div class="chart-container">
+                    <canvas id="accChart"></canvas>
+                </div>
+                <div class="data-display">
+                    <div class="data-item">
+                        <div class="data-label">X</div>
+                        <div class="data-value" id="accX">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Y</div>
+                        <div class="data-value" id="accY">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Z</div>
+                        <div class="data-value" id="accZ">0.000</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Gyroscope -->
+            <div class="card">
+                <h2>Gyroscope (°/s)</h2>
+                <div class="chart-container">
+                    <canvas id="gyroChart"></canvas>
+                </div>
+                <div class="data-display">
+                    <div class="data-item">
+                        <div class="data-label">X</div>
+                        <div class="data-value" id="gyroX">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Y</div>
+                        <div class="data-value" id="gyroY">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Z</div>
+                        <div class="data-value" id="gyroZ">0.000</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Angles -->
+            <div class="card">
+                <h2>Euler Angles (°)</h2>
+                <div class="chart-container">
+                    <canvas id="angleChart"></canvas>
+                </div>
+                <div class="data-display">
+                    <div class="data-item">
+                        <div class="data-label">Roll (X)</div>
+                        <div class="data-value" id="angX">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Pitch (Y)</div>
+                        <div class="data-value" id="angY">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Yaw (Z)</div>
+                        <div class="data-value" id="angZ">0.000</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Magnetic Field -->
+            <div class="card">
+                <h2>Magnetic Field (μT)</h2>
+                <div class="chart-container">
+                    <canvas id="magChart"></canvas>
+                </div>
+                <div class="data-display">
+                    <div class="data-item">
+                        <div class="data-label">X</div>
+                        <div class="data-value" id="magX">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Y</div>
+                        <div class="data-value" id="magY">0.000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Z</div>
+                        <div class="data-value" id="magZ">0.000</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quaternion -->
+            <div class="card">
+                <h2>Quaternion</h2>
+                <div class="chart-container">
+                    <canvas id="quatChart"></canvas>
+                </div>
+                <div class="data-display">
+                    <div class="data-item">
+                        <div class="data-label">W</div>
+                        <div class="data-value" id="q0">0.00000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">X</div>
+                        <div class="data-value" id="q1">0.00000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Y</div>
+                        <div class="data-value" id="q2">0.00000</div>
+                    </div>
+                    <div class="data-item">
+                        <div class="data-label">Z</div>
+                        <div class="data-value" id="q3">0.00000</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Initialize Socket.IO connection
+        const socket = io();
+
+        // Chart configuration
+        const chartConfig = {
+            type: 'line',
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: false,
+                scales: {
+                    y: {
+                        beginAtZero: false
+                    },
+                    x: {
+                        type: 'linear',
+                        display: false
+                    }
+                },
+                plugins: {
+                    legend: {
+                        display: true,
+                        position: 'top'
+                    }
+                }
+            }
+        };
+
+        // Initialize charts
+        const accChart = new Chart(document.getElementById('accChart'), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'X', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
+                    { label: 'Y', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
+                    { label: 'Z', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
+                ]
+            }
+        });
+
+        const gyroChart = new Chart(document.getElementById('gyroChart'), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'X', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
+                    { label: 'Y', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
+                    { label: 'Z', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
+                ]
+            }
+        });
+
+        const angleChart = new Chart(document.getElementById('angleChart'), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'Roll (X)', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
+                    { label: 'Pitch (Y)', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
+                    { label: 'Yaw (Z)', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
+                ]
+            }
+        });
+
+        const magChart = new Chart(document.getElementById('magChart'), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'X', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
+                    { label: 'Y', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
+                    { label: 'Z', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
+                ]
+            }
+        });
+
+        const quatChart = new Chart(document.getElementById('quatChart'), {
+            ...chartConfig,
+            data: {
+                labels: [],
+                datasets: [
+                    { label: 'W', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
+                    { label: 'X', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
+                    { label: 'Y', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' },
+                    { label: 'Z', data: [], borderColor: 'rgb(153, 102, 255)', backgroundColor: 'rgba(153, 102, 255, 0.2)' }
+                ]
+            }
+        });
+
+        // Keep only last 50 data points
+        const maxDataPoints = 50;
+        let timeCounter = 0;
+
+        function updateChart(chart, values, labels) {
+            const time = timeCounter++;
+            chart.data.labels.push(time);
+            
+            values.forEach((value, index) => {
+                chart.data.datasets[index].data.push({x: time, y: value || 0});
+                
+                // Keep only last maxDataPoints
+                if (chart.data.datasets[index].data.length > maxDataPoints) {
+                    chart.data.datasets[index].data.shift();
+                }
+            });
+            
+            if (chart.data.labels.length > maxDataPoints) {
+                chart.data.labels.shift();
+            }
+            
+            chart.update('none');
+        }
+
+        // Socket event handlers
+        socket.on('connect', () => {
+            console.log('Connected to server');
+            showMessage('Connected to server', 'success');
+            // Initialize button states on page load
+            updateStatus('disconnected', 'Disconnected - Ready to scan');
+        });
+
+        socket.on('disconnect', () => {
+            console.log('Disconnected from server');
+            showMessage('Disconnected from server', 'error');
+            updateStatus('disconnected', 'Disconnected');
+        });
+
+        socket.on('connection_status', (data) => {
+            console.log('Connection status:', data);
+            showMessage(data.message, data.status === 'error' ? 'error' : 'info');
+            
+            if (data.status === 'connected' || data.status === 'connecting' || data.status === 'scanning') {
+                updateStatus(data.status, data.message);
+                if (data.status === 'connected' || data.status === 'connecting') {
+                    hideDeviceList(); // Hide device list when connecting
+                }
+            } else if (data.status === 'error') {
+                updateStatus('error', data.message);
+            } else if (data.status === 'disconnected') {
+                updateStatus('disconnected', data.message);
+            } else {
+                updateStatus(data.status, data.message);
+            }
+        });
+
+        socket.on('devices_found', (data) => {
+            console.log('Devices found:', data.devices);
+            displayDevices(data.devices);
+            showDeviceList();
+        });
+
+        socket.on('scan_progress', (data) => {
+            console.log('Scan progress:', data.message);
+            showMessage(data.message, 'info');
+        });
+
+        socket.on('imu_data', (data) => {
+            // Update accelerometer
+            if (data.AccX !== null && data.AccX !== undefined) {
+                document.getElementById('accX').textContent = data.AccX.toFixed(3);
+                document.getElementById('accY').textContent = data.AccY.toFixed(3);
+                document.getElementById('accZ').textContent = data.AccZ.toFixed(3);
+                updateChart(accChart, [data.AccX, data.AccY, data.AccZ], ['X', 'Y', 'Z']);
+            }
+
+            // Update gyroscope
+            if (data.AsX !== null && data.AsX !== undefined) {
+                document.getElementById('gyroX').textContent = data.AsX.toFixed(3);
+                document.getElementById('gyroY').textContent = data.AsY.toFixed(3);
+                document.getElementById('gyroZ').textContent = data.AsZ.toFixed(3);
+                updateChart(gyroChart, [data.AsX, data.AsY, data.AsZ], ['X', 'Y', 'Z']);
+            }
+
+            // Update angles
+            if (data.AngX !== null && data.AngX !== undefined) {
+                document.getElementById('angX').textContent = data.AngX.toFixed(3);
+                document.getElementById('angY').textContent = data.AngY.toFixed(3);
+                document.getElementById('angZ').textContent = data.AngZ.toFixed(3);
+                updateChart(angleChart, [data.AngX, data.AngY, data.AngZ], ['Roll', 'Pitch', 'Yaw']);
+            }
+
+            // Update magnetic field
+            if (data.HX !== null && data.HX !== undefined) {
+                document.getElementById('magX').textContent = data.HX.toFixed(3);
+                document.getElementById('magY').textContent = data.HY.toFixed(3);
+                document.getElementById('magZ').textContent = data.HZ.toFixed(3);
+                updateChart(magChart, [data.HX, data.HY, data.HZ], ['X', 'Y', 'Z']);
+            }
+
+            // Update quaternion
+            if (data.Q0 !== null && data.Q0 !== undefined) {
+                document.getElementById('q0').textContent = data.Q0.toFixed(5);
+                document.getElementById('q1').textContent = data.Q1.toFixed(5);
+                document.getElementById('q2').textContent = data.Q2.toFixed(5);
+                document.getElementById('q3').textContent = data.Q3.toFixed(5);
+                updateChart(quatChart, [data.Q0, data.Q1, data.Q2, data.Q3], ['W', 'X', 'Y', 'Z']);
+            }
+        });
+
+        function updateStatus(status, text) {
+            const indicator = document.getElementById('statusIndicator');
+            const statusText = document.getElementById('statusText');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+
+            indicator.className = 'status-indicator';
+            if (status === 'connected') {
+                indicator.classList.add('connected');
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+                disconnectBtn.style.display = 'inline-block';
+            } else if (status === 'connecting' || status === 'scanning') {
+                indicator.classList.add('connecting');
+                // Allow manual scan even during auto-connect (user might want to retry)
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = false;
+                disconnectBtn.style.display = 'inline-block';
+            } else if (status === 'error') {
+                indicator.classList.add('error');
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = false;
+                disconnectBtn.style.display = 'inline-block';
+            } else {
+                // Disconnected or initial state
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = false;
+                disconnectBtn.style.display = 'inline-block';
+            }
+
+            statusText.textContent = text;
+        }
+
+        function showMessage(message, type) {
+            const messageEl = document.getElementById('message');
+            messageEl.textContent = message;
+            messageEl.className = `message ${type}`;
+            messageEl.style.display = 'block';
+            setTimeout(() => {
+                messageEl.style.display = 'none';
+            }, 5000);
+        }
+
+        function startScan() {
+            console.log('Manual scan requested');
+            // Enable button in case it was disabled
+            const connectBtn = document.getElementById('connectBtn');
+            connectBtn.disabled = false;
+            socket.emit('start_scan');
+            showMessage('Starting scan...', 'info');
+        }
+
+        function disconnectDevice() {
+            console.log('Disconnecting device...');
+            socket.emit('disconnect_device');
+            showMessage('Disconnecting from device...', 'info');
+            // Update UI immediately
+            updateStatus('disconnected', 'Disconnecting...');
+        }
+
+        function displayDevices(devices) {
+            const deviceList = document.getElementById('deviceList');
+            
+            if (!devices || devices.length === 0) {
+                deviceList.innerHTML = '<p style="text-align: center; color: #666;">No devices found. Make sure your WiT IMU is powered on and in range.</p>';
+                return;
+            }
+            
+            deviceList.innerHTML = devices.map(device => {
+                const rssi = device.rssi !== null ? `RSSI: ${device.rssi} dBm` : '';
+                return `
+                    <div class="device-item" onclick="connectToDevice('${device.address}', '${device.name}')">
+                        <div class="device-name">${device.name}</div>
+                        <div class="device-address">${device.address}</div>
+                        ${rssi ? `<div class="device-rssi">${rssi}</div>` : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function connectToDevice(address, name) {
+            console.log('Connecting to device:', address, name);
+            socket.emit('connect_to_address', { address: address, name: name });
+            showMessage(`Connecting to ${name || address}...`, 'info');
+        }
+
+        function showDeviceList() {
+            document.getElementById('deviceListCard').style.display = 'block';
+        }
+
+        function hideDeviceList() {
+            document.getElementById('deviceListCard').style.display = 'none';
+        }
+
+        // Initialize button states when page loads
+        window.addEventListener('DOMContentLoaded', () => {
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+            connectBtn.disabled = false;
+            disconnectBtn.disabled = false;
+            updateStatus('disconnected', 'Disconnected - Ready to scan');
+            console.log('Page loaded, buttons initialized');
+        });
+    </script>
+</body>
+</html>
+
