@@ -10,6 +10,9 @@ import subprocess
 from pathlib import Path
 from datetime import datetime
 from pose_capture import run_pose_landmarker, DEFAULT_MODEL_PATH
+import cv2
+import numpy as np
+from picamera2 import Picamera2
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'wit_imu_secret_key'
@@ -27,6 +30,10 @@ preview_process = None
 recording_active = False  # Flag to pause preview during recording
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
+
+# Camera for preview (using Picamera2 for fast real-time access)
+camera_preview_obj = None
+camera_lock = threading.Lock()
 
 def device_callback(device_model):
     data = {
@@ -356,38 +363,112 @@ def handle_stop_video_recording():
         recording_active = False  # Resume preview
         recording_process = None
 
+def init_camera_preview():
+    """Initialize Picamera2 for fast preview"""
+    global camera_preview_obj
+    try:
+        if camera_preview_obj is None:
+            camera_preview_obj = Picamera2()
+            # Try different configurations like the provided code
+            configs = [
+                lambda: camera_preview_obj.create_video_configuration(
+                    main={"size": (640, 480), "format": "RGB888"}, 
+                    controls={"FrameRate": 30}
+                ),
+                lambda: camera_preview_obj.create_video_configuration(
+                    main={"size": (640, 480), "format": "XRGB8888"}, 
+                    controls={"FrameRate": 30}
+                ),
+                lambda: camera_preview_obj.create_video_configuration(
+                    main={"size": (640, 480)}, 
+                    controls={"FrameRate": 30}
+                ),
+                lambda: camera_preview_obj.create_video_configuration(),
+            ]
+            
+            for config_func in configs:
+                try:
+                    video_config = config_func()
+                    camera_preview_obj.configure(video_config)
+                    camera_preview_obj.start()
+                    print("Camera preview initialized successfully")
+                    return True
+                except Exception as e:
+                    print(f"Config failed: {e}")
+                    continue
+            
+            print("All camera configurations failed")
+            camera_preview_obj = None
+            return False
+    except Exception as e:
+        print(f"Camera initialization error: {e}")
+        camera_preview_obj = None
+        return False
+
+def close_camera_preview():
+    """Close camera preview"""
+    global camera_preview_obj
+    if camera_preview_obj:
+        try:
+            camera_preview_obj.stop()
+        except:
+            pass
+        try:
+            camera_preview_obj.close()
+        except:
+            pass
+        camera_preview_obj = None
+
 @app.route('/camera_preview')
 def camera_preview():
-    """Optimized camera preview stream - faster capture settings"""
-    libcamera_still = find_libcamera_command("libcamera-still")
-    if not libcamera_still:
-        return "Camera not available", 503
+    """Fast real-time camera preview using Picamera2 (like provided code)"""
+    global camera_preview_obj, recording_active
+    
+    # Initialize camera if needed
+    if camera_preview_obj is None:
+        if not init_camera_preview():
+            return "Camera not available", 503
     
     def generate():
-        global recording_active
+        global recording_active, camera_preview_obj
         while True:
             # Pause preview if recording is active
             if recording_active:
                 time.sleep(0.5)
                 continue
-                
+            
             try:
-                # Optimized settings for faster preview:
-                # - Lower resolution (480x360 instead of 640x480) = faster processing
-                # - Shorter timeout (100ms instead of 1000ms) = faster capture
-                # - --immediate flag = no preview delay
-                # - Lower quality = faster encoding
-                cmd = [libcamera_still, "--width", "480", "--height", "360", 
-                       "--timeout", "100", "--nopreview", "--immediate", 
-                       "--quality", "85", "--output", "-"]
-                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=0.3)
-                if result.returncode == 0 and result.stdout:
-                    yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + result.stdout + b'\r\n')
-                    time.sleep(0.066)  # ~15 fps for preview (reduced from 30fps to reduce lag)
-                else:
-                    time.sleep(0.05)
-            except (subprocess.TimeoutExpired, Exception):
-                time.sleep(0.05)
+                with camera_lock:
+                    if camera_preview_obj is None:
+                        time.sleep(0.1)
+                        continue
+                    
+                    # Direct frame capture (fast, like provided code)
+                    frame = camera_preview_obj.capture_array()
+                    
+                    # Handle different formats
+                    if len(frame.shape) == 3 and frame.shape[2] == 4:  # XRGB8888
+                        frame = frame[:, :, :3]  # Convert to RGB
+                    elif len(frame.shape) != 3 or frame.shape[2] != 3:
+                        if len(frame.shape) == 2:  # Grayscale
+                            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+                        else:
+                            time.sleep(0.033)
+                            continue
+                    
+                    # Mirror frame horizontally
+                    frame = cv2.flip(frame, 1)
+                    
+                    # Encode to JPEG
+                    ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    if ret:
+                        yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
+                    
+                    time.sleep(0.033)  # ~30 fps
+                    
+            except Exception as e:
+                print(f"Error capturing frame: {e}")
+                time.sleep(0.1)
     
     return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
@@ -402,6 +483,23 @@ def download_file(filename):
         return f"Error: {str(e)}", 500
 
 if __name__ == '__main__':
+    import signal
+    import sys
+    
+    def signal_handler(sig, frame):
+        """Handle shutdown signals gracefully"""
+        print("Shutting down...")
+        close_camera_preview()
+        if device:
+            device.closeDevice()
+        sys.exit(0)
+    
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+    
     port = 8080
     print(f"Starting server on http://0.0.0.0:{port}")
-    socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
+    try:
+        socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
+    finally:
+        close_camera_preview()

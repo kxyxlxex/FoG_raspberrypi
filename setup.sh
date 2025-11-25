@@ -54,10 +54,7 @@ sudo apt install -y \
   curl
 
 echo "== Creating/updating Python virtual environment at ${VENV_DIR} =="
-# Note: We use command-line tools (libcamera-still, libcamera-vid) via subprocess,
-# not Python libcamera bindings, so --system-site-packages is not needed.
-# If you want to use system Python packages (like python3-opencv), uncomment:
-# python3 -m venv --system-site-packages "${VENV_DIR}"
+# Note: We use picamera2 for fast camera preview and libcamera-vid for recording
 python3 -m venv "${VENV_DIR}"
 # shellcheck disable=SC1090
 source "${VENV_DIR}/bin/activate"
@@ -77,7 +74,7 @@ echo "Checking Python version..."
 python3 --version
 
 echo "Checking installed packages..."
-pip list | grep -E "(Flask|bleak|mediapipe|opencv)" || echo "Some packages may need to be installed"
+pip list | grep -E "(Flask|bleak|mediapipe|opencv|picamera2)" || echo "Some packages may need to be installed"
 
 echo ""
 echo "== Setup complete =="
