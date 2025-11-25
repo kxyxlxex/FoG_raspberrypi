@@ -305,25 +305,29 @@ def find_libcamera_command(cmd_name):
         test_result = subprocess.run([cmd_name, "--help"], capture_output=True, timeout=2)
         # --help usually returns 0 or 1, both are fine
         if test_result.returncode in [0, 1]:
+            print(f"✓ Found {cmd_name} via direct execution")
             return cmd_name
     except FileNotFoundError:
         pass
-    except:
-        pass
+    except Exception as e:
+        print(f"Direct execution test failed for {cmd_name}: {e}")
     
     # Try which
     try:
         result = subprocess.run(["which", cmd_name], capture_output=True, text=True, timeout=1)
         if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
-    except:
-        pass
+            found_path = result.stdout.strip()
+            print(f"✓ Found {cmd_name} via which: {found_path}")
+            return found_path
+    except Exception as e:
+        print(f"which command failed for {cmd_name}: {e}")
     
     # Try common paths
     common_paths = ["/usr/bin/", "/usr/local/bin/", "/opt/vc/bin/"]
     for path in common_paths:
         full_path = path + cmd_name
         if Path(full_path).exists():
+            print(f"✓ Found {cmd_name} at: {full_path}")
             return full_path
     
     # Try to find any libcamera command to verify package is installed
@@ -334,17 +338,22 @@ def find_libcamera_command(cmd_name):
             for line in result.stdout.split('\n'):
                 if cmd_name in line and ('/bin/' in line or '/usr/bin/' in line):
                     if Path(line.strip()).exists():
-                        return line.strip()
-    except:
-        pass
+                        found_path = line.strip()
+                        print(f"✓ Found {cmd_name} via dpkg: {found_path}")
+                        return found_path
+    except Exception as e:
+        print(f"dpkg check failed: {e}")
     
+    print(f"✗ Could not find {cmd_name} anywhere")
     return None
 
 @app.route('/camera_stream')
 def camera_stream():
+    print("=== Camera stream requested ===")
     # Check if libcamera-still is available
     libcamera_still = find_libcamera_command("libcamera-still")
     if not libcamera_still:
+        print("libcamera-still not found, trying rpicam-still...")
         # Try alternative: maybe it's just 'rpicam-still' on newer systems
         libcamera_still = find_libcamera_command("rpicam-still")
         if not libcamera_still:
@@ -352,12 +361,19 @@ def camera_stream():
             try:
                 pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
                 if "libcamera-apps" in pkg_check.stdout:
-                    return "libcamera-apps is installed but libcamera-still command not found. Try: sudo apt install --reinstall libcamera-apps", 503
-            except:
-                pass
-            return "libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps", 503
+                    error_msg = "libcamera-apps is installed but libcamera-still command not found. Try: sudo apt install --reinstall libcamera-apps"
+                    print(f"ERROR: {error_msg}")
+                    return error_msg, 503
+            except Exception as e:
+                print(f"Error checking package: {e}")
+            error_msg = "libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps"
+            print(f"ERROR: {error_msg}")
+            return error_msg, 503
+    
+    print(f"Using camera command: {libcamera_still}")
     
     def generate():
+        print("Starting camera stream generation...")
         while True:
             try:
                 cmd = [libcamera_still, "--width", "640", "--height", "480", 
