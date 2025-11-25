@@ -263,28 +263,6 @@
         </div>
 
         <div class="grid">
-            <!-- Accelerometer -->
-            <div class="card">
-                <h2>Accelerometer (g)</h2>
-                <div class="chart-container">
-                    <canvas id="accChart"></canvas>
-                </div>
-                <div class="data-display">
-                    <div class="data-item">
-                        <div class="data-label">X</div>
-                        <div class="data-value" id="accX">0.000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Y</div>
-                        <div class="data-value" id="accY">0.000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Z</div>
-                        <div class="data-value" id="accZ">0.000</div>
-                    </div>
-                </div>
-            </div>
-
             <!-- Gyroscope -->
             <div class="card">
                 <h2>Gyroscope (°/s)</h2>
@@ -307,73 +285,21 @@
                 </div>
             </div>
 
-            <!-- Angles -->
+            <!-- Camera View -->
             <div class="card">
-                <h2>Euler Angles (°)</h2>
-                <div class="chart-container">
-                    <canvas id="angleChart"></canvas>
-                </div>
-                <div class="data-display">
-                    <div class="data-item">
-                        <div class="data-label">Roll (X)</div>
-                        <div class="data-value" id="angX">0.000</div>
+                <h2>Camera View</h2>
+                <div style="margin-bottom: 15px;">
+                    <div style="background: #000; border-radius: 5px; padding: 10px; min-height: 200px; display: flex; align-items: center; justify-content: center; color: #666; margin-bottom: 15px;">
+                        <div id="cameraStatus">Camera ready</div>
                     </div>
-                    <div class="data-item">
-                        <div class="data-label">Pitch (Y)</div>
-                        <div class="data-value" id="angY">0.000</div>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button class="btn btn-primary" id="recordBtn" onclick="startRecording()">Start Recording</button>
+                        <button class="btn btn-danger" id="stopBtn" onclick="stopRecording()" disabled>Stop Recording</button>
+                        <button class="btn btn-primary" id="processBtn" onclick="processVideo()" disabled>Process with MediaPipe</button>
                     </div>
-                    <div class="data-item">
-                        <div class="data-label">Yaw (Z)</div>
-                        <div class="data-value" id="angZ">0.000</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Magnetic Field -->
-            <div class="card">
-                <h2>Magnetic Field (μT)</h2>
-                <div class="chart-container">
-                    <canvas id="magChart"></canvas>
-                </div>
-                <div class="data-display">
-                    <div class="data-item">
-                        <div class="data-label">X</div>
-                        <div class="data-value" id="magX">0.000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Y</div>
-                        <div class="data-value" id="magY">0.000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Z</div>
-                        <div class="data-value" id="magZ">0.000</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Quaternion -->
-            <div class="card">
-                <h2>Quaternion</h2>
-                <div class="chart-container">
-                    <canvas id="quatChart"></canvas>
-                </div>
-                <div class="data-display">
-                    <div class="data-item">
-                        <div class="data-label">W</div>
-                        <div class="data-value" id="q0">0.00000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">X</div>
-                        <div class="data-value" id="q1">0.00000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Y</div>
-                        <div class="data-value" id="q2">0.00000</div>
-                    </div>
-                    <div class="data-item">
-                        <div class="data-label">Z</div>
-                        <div class="data-value" id="q3">0.00000</div>
-                    </div>
+                    <div id="recordingStatus" style="margin-top: 10px; font-size: 0.9em; color: #666;"></div>
+                    <div id="processingStatus" style="margin-top: 10px; font-size: 0.9em; color: #666;"></div>
+                    <div id="fileLinks" style="margin-top: 15px;"></div>
                 </div>
             </div>
         </div>
@@ -409,18 +335,6 @@
         };
 
         // Initialize charts
-        const accChart = new Chart(document.getElementById('accChart'), {
-            ...chartConfig,
-            data: {
-                labels: [],
-                datasets: [
-                    { label: 'X', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
-                    { label: 'Y', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
-                    { label: 'Z', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
-                ]
-            }
-        });
-
         const gyroChart = new Chart(document.getElementById('gyroChart'), {
             ...chartConfig,
             data: {
@@ -433,42 +347,6 @@
             }
         });
 
-        const angleChart = new Chart(document.getElementById('angleChart'), {
-            ...chartConfig,
-            data: {
-                labels: [],
-                datasets: [
-                    { label: 'Roll (X)', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
-                    { label: 'Pitch (Y)', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
-                    { label: 'Yaw (Z)', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
-                ]
-            }
-        });
-
-        const magChart = new Chart(document.getElementById('magChart'), {
-            ...chartConfig,
-            data: {
-                labels: [],
-                datasets: [
-                    { label: 'X', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
-                    { label: 'Y', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
-                    { label: 'Z', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
-                ]
-            }
-        });
-
-        const quatChart = new Chart(document.getElementById('quatChart'), {
-            ...chartConfig,
-            data: {
-                labels: [],
-                datasets: [
-                    { label: 'W', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
-                    { label: 'X', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
-                    { label: 'Y', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' },
-                    { label: 'Z', data: [], borderColor: 'rgb(153, 102, 255)', backgroundColor: 'rgba(153, 102, 255, 0.2)' }
-                ]
-            }
-        });
 
         // Keep only last 50 data points
         const maxDataPoints = 50;
@@ -515,7 +393,7 @@
             if (data.status === 'connected' || data.status === 'connecting' || data.status === 'scanning') {
                 updateStatus(data.status, data.message);
                 if (data.status === 'connected' || data.status === 'connecting') {
-                    hideDeviceList(); // Hide device list when connecting
+                hideDeviceList(); // Hide device list when connecting
                 }
             } else if (data.status === 'error') {
                 updateStatus('error', data.message);
@@ -538,45 +416,12 @@
         });
 
         socket.on('imu_data', (data) => {
-            // Update accelerometer
-            if (data.AccX !== null && data.AccX !== undefined) {
-                document.getElementById('accX').textContent = data.AccX.toFixed(3);
-                document.getElementById('accY').textContent = data.AccY.toFixed(3);
-                document.getElementById('accZ').textContent = data.AccZ.toFixed(3);
-                updateChart(accChart, [data.AccX, data.AccY, data.AccZ], ['X', 'Y', 'Z']);
-            }
-
-            // Update gyroscope
+            // Update gyroscope only
             if (data.AsX !== null && data.AsX !== undefined) {
                 document.getElementById('gyroX').textContent = data.AsX.toFixed(3);
                 document.getElementById('gyroY').textContent = data.AsY.toFixed(3);
                 document.getElementById('gyroZ').textContent = data.AsZ.toFixed(3);
                 updateChart(gyroChart, [data.AsX, data.AsY, data.AsZ], ['X', 'Y', 'Z']);
-            }
-
-            // Update angles
-            if (data.AngX !== null && data.AngX !== undefined) {
-                document.getElementById('angX').textContent = data.AngX.toFixed(3);
-                document.getElementById('angY').textContent = data.AngY.toFixed(3);
-                document.getElementById('angZ').textContent = data.AngZ.toFixed(3);
-                updateChart(angleChart, [data.AngX, data.AngY, data.AngZ], ['Roll', 'Pitch', 'Yaw']);
-            }
-
-            // Update magnetic field
-            if (data.HX !== null && data.HX !== undefined) {
-                document.getElementById('magX').textContent = data.HX.toFixed(3);
-                document.getElementById('magY').textContent = data.HY.toFixed(3);
-                document.getElementById('magZ').textContent = data.HZ.toFixed(3);
-                updateChart(magChart, [data.HX, data.HY, data.HZ], ['X', 'Y', 'Z']);
-            }
-
-            // Update quaternion
-            if (data.Q0 !== null && data.Q0 !== undefined) {
-                document.getElementById('q0').textContent = data.Q0.toFixed(5);
-                document.getElementById('q1').textContent = data.Q1.toFixed(5);
-                document.getElementById('q2').textContent = data.Q2.toFixed(5);
-                document.getElementById('q3').textContent = data.Q3.toFixed(5);
-                updateChart(quatChart, [data.Q0, data.Q1, data.Q2, data.Q3], ['W', 'X', 'Y', 'Z']);
             }
         });
 
@@ -673,6 +518,90 @@
         function hideDeviceList() {
             document.getElementById('deviceListCard').style.display = 'none';
         }
+
+        // Camera recording functions
+        let recordingInProgress = false;
+        let currentVideoFile = null;
+
+        function startRecording() {
+            if (recordingInProgress) return;
+            
+            recordingInProgress = true;
+            document.getElementById('recordBtn').disabled = true;
+            document.getElementById('stopBtn').disabled = false;
+            document.getElementById('processBtn').disabled = true;
+            document.getElementById('cameraStatus').textContent = 'Recording...';
+            document.getElementById('recordingStatus').textContent = 'Recording video...';
+            document.getElementById('recordingStatus').style.color = '#f44336';
+            
+            socket.emit('start_video_recording');
+        }
+
+        function stopRecording() {
+            if (!recordingInProgress) return;
+            
+            document.getElementById('stopBtn').disabled = true;
+            document.getElementById('recordingStatus').textContent = 'Stopping recording...';
+            socket.emit('stop_video_recording');
+        }
+
+        function processVideo() {
+            if (!currentVideoFile) return;
+            
+            document.getElementById('processBtn').disabled = true;
+            document.getElementById('processingStatus').textContent = 'Processing with MediaPipe...';
+            document.getElementById('processingStatus').style.color = '#ff9800';
+            socket.emit('process_video', { video_file: currentVideoFile });
+        }
+
+        socket.on('recording_status', (data) => {
+            if (data.status === 'recording') {
+                document.getElementById('cameraStatus').textContent = 'Recording...';
+            } else if (data.status === 'stopped') {
+                recordingInProgress = false;
+                document.getElementById('recordBtn').disabled = false;
+                document.getElementById('stopBtn').disabled = true;
+                document.getElementById('cameraStatus').textContent = 'Recording complete';
+                document.getElementById('recordingStatus').textContent = `Video saved: ${data.video_file}`;
+                document.getElementById('recordingStatus').style.color = '#4caf50';
+                currentVideoFile = data.video_file;
+                document.getElementById('processBtn').disabled = false;
+            } else if (data.status === 'error') {
+                recordingInProgress = false;
+                document.getElementById('recordBtn').disabled = false;
+                document.getElementById('stopBtn').disabled = true;
+                document.getElementById('cameraStatus').textContent = 'Error';
+                document.getElementById('recordingStatus').textContent = `Error: ${data.message}`;
+                document.getElementById('recordingStatus').style.color = '#f44336';
+            }
+        });
+
+        socket.on('processing_status', (data) => {
+            if (data.status === 'complete') {
+                document.getElementById('processingStatus').textContent = 'Processing complete!';
+                document.getElementById('processingStatus').style.color = '#4caf50';
+                document.getElementById('processBtn').disabled = false;
+                
+                // Show download links
+                const fileLinks = document.getElementById('fileLinks');
+                fileLinks.innerHTML = `
+                    <div style="margin-top: 10px;">
+                        <strong>Files available:</strong><br>
+                        <a href="/download/${data.video_file}" download style="color: #667eea; text-decoration: underline; margin-right: 15px;">Download Video</a>
+                        <a href="/download/${data.results_file}" download style="color: #667eea; text-decoration: underline;">Download MediaPipe Results (JSON)</a>
+                    </div>
+                    <div style="margin-top: 5px; font-size: 0.85em; color: #666;">
+                        Files saved on Pi: ${data.video_file} and ${data.results_file}
+                    </div>
+                `;
+            } else if (data.status === 'error') {
+                document.getElementById('processingStatus').textContent = `Error: ${data.message}`;
+                document.getElementById('processingStatus').style.color = '#f44336';
+                document.getElementById('processBtn').disabled = false;
+            } else if (data.status === 'processing') {
+                document.getElementById('processingStatus').textContent = data.message || 'Processing...';
+            }
+        });
 
         // Initialize button states when page loads
         window.addEventListener('DOMContentLoaded', () => {

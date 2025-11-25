@@ -4,7 +4,7 @@ Flask web server for WiT IMU Bluetooth data visualization
 Runs on Raspberry Pi and connects to BWT901BLE5.0 device
 """
 
-from flask import Flask, render_template
+from flask import Flask, render_template, send_file
 from flask_socketio import SocketIO, emit
 import asyncio
 import threading
@@ -12,6 +12,10 @@ import bleak
 from device_model import DeviceModel
 import json
 import time
+import subprocess
+from pathlib import Path
+from datetime import datetime
+from pose_capture import run_pose_landmarker, DEFAULT_MODEL_PATH
 
 app = Flask(__name__)
 app.config['SECRET_KEY'] = 'wit_imu_secret_key'
@@ -22,27 +26,20 @@ device = None
 device_thread = None
 loop = None
 
+# Video recording state
+recording_process = None
+current_video_file = None
+CAPTURE_DIR = Path("captures")
+CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
+
 def device_callback(device_model):
-    """Callback function when device data is received"""
-    # Get all device data
+    """Callback function when device data is received - only gyroscope"""
+    # Get only gyroscope data
     data = {
         'timestamp': time.time(),
-        'AccX': device_model.get('AccX'),
-        'AccY': device_model.get('AccY'),
-        'AccZ': device_model.get('AccZ'),
         'AsX': device_model.get('AsX'),  # Gyro X
         'AsY': device_model.get('AsY'),  # Gyro Y
         'AsZ': device_model.get('AsZ'),  # Gyro Z
-        'AngX': device_model.get('AngX'),  # Angle X
-        'AngY': device_model.get('AngY'),  # Angle Y
-        'AngZ': device_model.get('AngZ'),  # Angle Z
-        'HX': device_model.get('HX'),  # Magnetic X
-        'HY': device_model.get('HY'),  # Magnetic Y
-        'HZ': device_model.get('HZ'),  # Magnetic Z
-        'Q0': device_model.get('Q0'),  # Quaternion W
-        'Q1': device_model.get('Q1'),  # Quaternion X
-        'Q2': device_model.get('Q2'),  # Quaternion Y
-        'Q3': device_model.get('Q3'),  # Quaternion Z
     }
     
     # Emit data to all connected clients via WebSocket (thread-safe)
@@ -308,7 +305,7 @@ def handle_disconnect_device():
                 # Get all tasks from the loop
                 tasks = asyncio.all_tasks(loop)
                 for task in tasks:
-                    task.cancel()
+                task.cancel()
                 print(f"Cancelled {len(tasks)} tasks")
             except Exception as e:
                 print(f"Error cancelling tasks: {e}")
@@ -337,6 +334,126 @@ def handle_disconnect_device():
         device_thread = None
         # Don't crash the app - just log the error
         print("Error during disconnect, but Flask server continues running")
+
+@socketio.on('start_video_recording')
+def handle_start_video_recording():
+    """Start recording video from Pi camera"""
+    global recording_process, current_video_file
+    
+    try:
+        if recording_process and recording_process.poll() is None:
+            emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
+            return
+        
+        # Generate unique filename
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        current_video_file = f"capture_{timestamp}.mp4"
+        video_path = CAPTURE_DIR / current_video_file
+        
+        # Start recording with libcamera-vid (default 10 seconds, can be adjusted)
+        cmd = [
+            "libcamera-vid",
+            "-t", "10000",  # 10 seconds
+            "--width", "1280",
+            "--height", "720",
+            "--framerate", "30",
+            "-o", str(video_path)
+        ]
+        
+        print(f"Starting video recording to {video_path}")
+        recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        emit('recording_status', {'status': 'recording', 'video_file': current_video_file})
+        
+    except FileNotFoundError:
+        error_msg = "libcamera-vid not found. Install with: sudo apt install -y libcamera-apps"
+        print(error_msg)
+        emit('recording_status', {'status': 'error', 'message': error_msg})
+    except Exception as e:
+        error_msg = f"Error starting recording: {str(e)}"
+        print(error_msg)
+        import traceback
+        traceback.print_exc()
+        emit('recording_status', {'status': 'error', 'message': error_msg})
+
+@socketio.on('stop_video_recording')
+def handle_stop_video_recording():
+    """Stop recording video"""
+    global recording_process, current_video_file
+    
+    try:
+        if recording_process and recording_process.poll() is None:
+            # Send SIGTERM to stop recording gracefully
+            recording_process.terminate()
+            recording_process.wait(timeout=5)
+            print(f"Recording stopped. Video saved: {current_video_file}")
+            emit('recording_status', {'status': 'stopped', 'video_file': current_video_file})
+        else:
+            emit('recording_status', {'status': 'error', 'message': 'No recording in progress'})
+    except Exception as e:
+        error_msg = f"Error stopping recording: {str(e)}"
+        print(error_msg)
+        emit('recording_status', {'status': 'error', 'message': error_msg})
+    finally:
+        recording_process = None
+
+@socketio.on('process_video')
+def handle_process_video(data):
+    """Process video with MediaPipe"""
+    video_file = data.get('video_file')
+    if not video_file:
+        emit('processing_status', {'status': 'error', 'message': 'No video file specified'})
+        return
+    
+    def process_in_background():
+        try:
+            video_path = CAPTURE_DIR / video_file
+            if not video_path.exists():
+                emit('processing_status', {'status': 'error', 'message': f'Video file not found: {video_file}'})
+                return
+            
+            # Generate results filename
+            results_file = video_file.replace('.mp4', '_pose.json')
+            results_path = CAPTURE_DIR / results_file
+            
+            emit('processing_status', {'status': 'processing', 'message': 'Running MediaPipe pose detection...'})
+            
+            # Use pose_capture module to process video
+            run_pose_landmarker(
+                video_path=video_path,
+                results_path=results_path,
+                model_path=DEFAULT_MODEL_PATH,
+                max_frames=None  # Process all frames
+            )
+            
+            emit('processing_status', {
+                'status': 'complete',
+                'video_file': str(video_path),
+                'results_file': str(results_path)
+            })
+            print(f"MediaPipe processing complete. Results saved to {results_path}")
+            
+        except Exception as e:
+            error_msg = f"Error processing video: {str(e)}"
+            print(error_msg)
+            import traceback
+            traceback.print_exc()
+            emit('processing_status', {'status': 'error', 'message': error_msg})
+    
+    # Run processing in background thread
+    processing_thread = threading.Thread(target=process_in_background, daemon=True)
+    processing_thread.start()
+
+@app.route('/download/<filename>')
+def download_file(filename):
+    """Serve files from captures directory"""
+    try:
+        file_path = CAPTURE_DIR / filename
+        if file_path.exists():
+            return send_file(str(file_path), as_attachment=True)
+        else:
+            return f"File not found: {filename}", 404
+    except Exception as e:
+        return f"Error serving file: {str(e)}", 500
 
 def auto_connect_on_startup():
     """Automatically scan and connect to IMU device when server starts"""
