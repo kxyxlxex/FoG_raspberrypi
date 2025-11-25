@@ -73,10 +73,20 @@ def record_video(
     height: int,
     framerate: int,
 ) -> None:
-    """Record video using libcamera-vid."""
+    """Record video using rpicam-vid or libcamera-vid."""
     print(f"Recording {duration_s}s of video to {output_path} ...")
+    
+    # Try rpicam-vid first (newer systems), then libcamera-vid (older systems)
+    import shutil
+    camera_vid = shutil.which("rpicam-vid") or shutil.which("libcamera-vid")
+    if not camera_vid:
+        raise RuntimeError(
+            "Video recording command not found. Install libcamera-apps via "
+            "`sudo apt install -y libcamera-apps`."
+        )
+    
     cmd = [
-        "libcamera-vid",
+        camera_vid,
         "-t",
         str(duration_s * 1000),
         "--width",
@@ -92,7 +102,7 @@ def record_video(
         subprocess.run(cmd, check=True)
     except FileNotFoundError as err:
         raise RuntimeError(
-            "libcamera-vid not found. Install libcamera-apps via "
+            f"{camera_vid} not found. Install libcamera-apps via "
             "`sudo apt install -y libcamera-apps`."
         ) from err
     print("Recording finished")

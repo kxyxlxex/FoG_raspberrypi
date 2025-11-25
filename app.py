@@ -220,7 +220,15 @@ def handle_start_video_recording():
         current_video_file = f"capture_{timestamp}.mp4"
         video_path = CAPTURE_DIR / current_video_file
         
-        cmd = ["libcamera-vid", "-t", "10000", "--width", "1280", "--height", "720", 
+        # Try rpicam-vid first (newer systems), then libcamera-vid (older systems)
+        libcamera_vid = find_libcamera_command("rpicam-vid")
+        if not libcamera_vid:
+            libcamera_vid = find_libcamera_command("libcamera-vid")
+            if not libcamera_vid:
+                emit('recording_status', {'status': 'error', 'message': 'Video recording command not found. Run: sudo apt install -y libcamera-apps'})
+                return
+        
+        cmd = [libcamera_vid, "-t", "10000", "--width", "1280", "--height", "720", 
                "--framerate", "30", "--codec", "h264", "-o", str(video_path)]
         
         recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -234,7 +242,7 @@ def handle_start_video_recording():
         
         emit('recording_status', {'status': 'recording', 'video_file': current_video_file})
     except FileNotFoundError:
-        emit('recording_status', {'status': 'error', 'message': 'libcamera-vid not found. Install: sudo apt install -y libcamera-apps'})
+        emit('recording_status', {'status': 'error', 'message': 'Video recording command not found. Install: sudo apt install -y libcamera-apps'})
     except Exception as e:
         emit('recording_status', {'status': 'error', 'message': str(e)})
 
@@ -350,23 +358,22 @@ def find_libcamera_command(cmd_name):
 @app.route('/camera_stream')
 def camera_stream():
     print("=== Camera stream requested ===")
-    # Check if libcamera-still is available
-    libcamera_still = find_libcamera_command("libcamera-still")
+    # Try rpicam-still first (newer systems), then libcamera-still (older systems)
+    libcamera_still = find_libcamera_command("rpicam-still")
     if not libcamera_still:
-        print("libcamera-still not found, trying rpicam-still...")
-        # Try alternative: maybe it's just 'rpicam-still' on newer systems
-        libcamera_still = find_libcamera_command("rpicam-still")
+        print("rpicam-still not found, trying libcamera-still...")
+        libcamera_still = find_libcamera_command("libcamera-still")
         if not libcamera_still:
             # Check if package is installed but command missing
             try:
                 pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
                 if "libcamera-apps" in pkg_check.stdout:
-                    error_msg = "libcamera-apps is installed but libcamera-still command not found. Try: sudo apt install --reinstall libcamera-apps"
+                    error_msg = "libcamera-apps is installed but camera commands not found. Try: sudo apt install --reinstall libcamera-apps"
                     print(f"ERROR: {error_msg}")
                     return error_msg, 503
             except Exception as e:
                 print(f"Error checking package: {e}")
-            error_msg = "libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps"
+            error_msg = "Camera commands not found. libcamera-apps may not be installed. Run: sudo apt install -y libcamera-apps"
             print(f"ERROR: {error_msg}")
             return error_msg, 503
     
@@ -398,11 +405,10 @@ def camera_stream():
 
 @socketio.on('start_camera_stream')
 def handle_start_camera_stream():
-    # Check if libcamera-still is available before starting
-    libcamera_still = find_libcamera_command("libcamera-still")
+    # Check if camera command is available (try rpicam-still first, then libcamera-still)
+    libcamera_still = find_libcamera_command("rpicam-still")
     if not libcamera_still:
-        # Try alternative command name
-        libcamera_still = find_libcamera_command("rpicam-still")
+        libcamera_still = find_libcamera_command("libcamera-still")
         if not libcamera_still:
             # Check if package is installed
             try:
@@ -410,17 +416,17 @@ def handle_start_camera_stream():
                 if "libcamera-apps" in pkg_check.stdout:
                     emit('camera_stream_status', {
                         'status': 'error', 
-                        'message': 'libcamera-apps installed but libcamera-still not found. Try: sudo apt install --reinstall libcamera-apps'
+                        'message': 'libcamera-apps installed but camera commands not found. Try: sudo apt install --reinstall libcamera-apps'
                     })
                 else:
                     emit('camera_stream_status', {
                         'status': 'error', 
-                        'message': 'libcamera-still not found. Run: sudo apt install -y libcamera-apps'
+                        'message': 'Camera commands not found. Run: sudo apt install -y libcamera-apps'
                     })
             except:
                 emit('camera_stream_status', {
                     'status': 'error', 
-                    'message': 'libcamera-still not found. Run: sudo apt install -y libcamera-apps'
+                    'message': 'Camera commands not found. Run: sudo apt install -y libcamera-apps'
                 })
             return
     
@@ -450,11 +456,10 @@ def handle_test_camera():
     """Test camera availability and provide diagnostics"""
     diagnostics = []
     
-    # Check 1: Is libcamera-hello installed?
-    libcamera_hello = find_libcamera_command("libcamera-hello")
+    # Check 1: Is camera test command installed? (try rpicam-hello first, then libcamera-hello)
+    libcamera_hello = find_libcamera_command("rpicam-hello")
     if not libcamera_hello:
-        # Try alternative command name
-        libcamera_hello = find_libcamera_command("rpicam-hello")
+        libcamera_hello = find_libcamera_command("libcamera-hello")
         if not libcamera_hello:
             # Check if package is installed
             try:
@@ -497,7 +502,19 @@ def handle_test_camera():
     except Exception as e:
         diagnostics.append(f'⚠️ Could not check camera hardware: {str(e)}')
     
-    # Check 3: Can we list cameras?
+    # Check 3: Can we list cameras? (try rpicam-hello first, fallback to libcamera-hello)
+    if not libcamera_hello:
+        libcamera_hello = find_libcamera_command("rpicam-hello") or find_libcamera_command("libcamera-hello")
+    
+    if not libcamera_hello:
+        emit('camera_test', {
+            'status': 'error',
+            'message': 'Camera test command not found',
+            'details': 'Neither rpicam-hello nor libcamera-hello found',
+            'diagnostics': diagnostics
+        })
+        return
+    
     try:
         result = subprocess.run([libcamera_hello, "--list-cameras"], capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
