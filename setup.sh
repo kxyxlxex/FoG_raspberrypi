@@ -26,11 +26,32 @@ fi
 echo "== Updating apt cache and installing system packages =="
 sudo apt update
 sudo apt install -y \
-  python3 python3-venv python3-pip \
-  bluetooth bluez \
+  python3 \
+  python3-venv \
+  python3-pip \
+  bluetooth \
+  bluez \
   libbluetooth-dev \
   libcamera-apps \
-  ffmpeg
+  ffmpeg \
+  libopencv-dev \
+  python3-opencv \
+  libgstreamer1.0-dev \
+  libgstreamer-plugins-base1.0-dev \
+  libgtk-3-dev \
+  libavcodec-dev \
+  libavformat-dev \
+  libswscale-dev \
+  libv4l-dev \
+  libxvidcore-dev \
+  libx264-dev \
+  libjpeg-dev \
+  libpng-dev \
+  libtiff-dev \
+  libatlas-base-dev \
+  gfortran \
+  wget \
+  curl
 
 echo "== Creating/updating Python virtual environment at ${VENV_DIR} =="
 python3 -m venv "${VENV_DIR}"
@@ -46,9 +67,28 @@ pip install -r "${PROJECT_ROOT}/requirements.txt"
 echo "== Creating helper directories (captures/, models/) =="
 mkdir -p "${PROJECT_ROOT}/captures" "${PROJECT_ROOT}/models"
 
+echo ""
+echo "== Verifying installation =="
+echo "Checking Python version..."
+python3 --version
+
+echo "Checking installed packages..."
+pip list | grep -E "(Flask|bleak|mediapipe|opencv)" || echo "Some packages may need to be installed"
+
+echo ""
 echo "== Setup complete =="
+echo ""
 echo "Next steps:"
-echo "  source venv/bin/activate"
-echo "  python3 app.py            # start IMU web server"
-echo "  python3 pose_capture.py   # record + pose analysis"
+echo "  1. Activate the virtual environment:"
+echo "     source venv/bin/activate"
+echo ""
+echo "  2. Start the IMU web server:"
+echo "     python3 app.py"
+echo ""
+echo "  3. Or run pose capture standalone:"
+echo "     python3 pose_capture.py --record-duration 8 --sample-name test"
+echo ""
+echo "Note: If you encounter camera issues, ensure the camera is enabled:"
+echo "  sudo raspi-config"
+echo "  # Navigate to Interface Options > Camera > Enable"
 
