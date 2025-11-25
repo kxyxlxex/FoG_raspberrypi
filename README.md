@@ -57,7 +57,18 @@ A web-based real-time visualization system for WiT Motion BWT901BLE5.0 IMU devic
    python3 app.py
    ```
 
-3. **Open your web browser** and navigate to:
+3. **Initial setup (optional helper script)**:
+
+   ```bash
+   chmod +x setup.sh
+   ./setup.sh
+   # the script installs system packages, builds venv/, installs Python deps,
+   # and creates captures/ + models/ directories.
+   ```
+
+   If you prefer manual steps, skip the script and follow the commands below.
+
+4. **Open your web browser** and navigate to:
    ```
    http://<raspberry-pi-ip-address>:8080
    ```
@@ -68,11 +79,11 @@ A web-based real-time visualization system for WiT Motion BWT901BLE5.0 IMU devic
    
    **Note:** Port 8080 is used instead of 5000 to avoid conflicts with macOS AirPlay Receiver.
 
-4. **Click "Connect to Device"** button on the web interface
+5. **Click "Connect to Device"** button on the web interface
 
-5. The system will automatically scan for and connect to your WiT IMU device
+6. The system will automatically scan for and connect to your WiT IMU device
 
-6. **View real-time data** in the various charts and data displays
+7. **View real-time data** in the various charts and data displays
 
 ## Pose Capture & MediaPipe Processing
 
