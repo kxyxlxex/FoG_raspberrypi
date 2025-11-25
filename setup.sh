@@ -76,7 +76,7 @@ echo "Checking Python version..."
 python3 --version
 
 echo "Checking installed packages..."
-pip list | grep -E "(Flask|bleak|mediapipe|opencv|picamera2)" || echo "Some packages may need to be installed"
+pip list | grep -E "(Flask|bleak|mediapipe|opencv|picamera2|simplejpeg)" || echo "Some packages may need to be installed"
 
 echo ""
 echo "== Setup complete =="
