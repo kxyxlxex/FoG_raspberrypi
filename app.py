@@ -132,36 +132,82 @@ def init_camera():
     except:
         pass
     
+    # Suppress stderr during camera initialization to filter pipeline errors
+    _original_stderr = sys.stderr
     try:
         print("Initializing camera...")
         camera = Picamera2()
         
-        # Try configurations in order
+        # Try configurations in order - start with simpler ones
         configs = [
-            lambda: camera.create_video_configuration(
-                main={"size": (640, 480), "format": "RGB888"},
-                controls={"FrameRate": 30}
-            ),
-            lambda: camera.create_video_configuration(
-                main={"size": (640, 480), "format": "XRGB8888"},
-                controls={"FrameRate": 30}
-            ),
+            # Try simplest configuration first (no format specified)
             lambda: camera.create_video_configuration(
                 main={"size": (640, 480)},
                 controls={"FrameRate": 30}
             ),
+            # Try with XRGB8888 format
+            lambda: camera.create_video_configuration(
+                main={"size": (640, 480), "format": "XRGB8888"},
+                controls={"FrameRate": 30}
+            ),
+            # Try with RGB888 format
+            lambda: camera.create_video_configuration(
+                main={"size": (640, 480), "format": "RGB888"},
+                controls={"FrameRate": 30}
+            ),
+            # Try default configuration
             lambda: camera.create_video_configuration(),
+            # Try lower resolution as fallback
+            lambda: camera.create_video_configuration(
+                main={"size": (320, 240)},
+                controls={"FrameRate": 30}
+            ),
         ]
         
-        for config_func in configs:
+        for i, config_func in enumerate(configs):
             try:
+                # Suppress stderr for pipeline errors during configuration
+                _stderr_buffer = StringIO()
+                sys.stderr = _stderr_buffer
+                
                 video_config = config_func()
                 camera.configure(video_config)
                 camera.start()
-                print("Camera initialized successfully")
+                
+                # Restore stderr
+                sys.stderr = _original_stderr
+                
+                # Check if there were non-fatal pipeline errors
+                stderr_content = _stderr_buffer.getvalue()
+                if stderr_content:
+                    # Filter out known non-fatal pipeline errors
+                    filtered_errors = []
+                    for line in stderr_content.split('\n'):
+                        if line and not any(err in line for err in [
+                            'Unexpected target reported',
+                            'Unable to load pipeline configuration',
+                            'Failed to register camera',
+                            'pisp.cpp',
+                            'pipeline_base.cpp'
+                        ]):
+                            filtered_errors.append(line)
+                    
+                    if filtered_errors:
+                        print("Camera warnings (non-fatal):")
+                        for err in filtered_errors:
+                            print(f"  {err}")
+                
+                print(f"Camera initialized successfully with config {i+1}")
                 return
+                
             except Exception as e:
-                print(f"Config failed: {e}")
+                sys.stderr = _original_stderr
+                error_msg = str(e)
+                # Check if it's a pipeline error that might be non-fatal
+                if any(err in error_msg for err in ['pisp', 'pipeline', 'bcm2835', 'imx708']):
+                    print(f"Config {i+1} failed with pipeline error (trying next): {error_msg}")
+                else:
+                    print(f"Config {i+1} failed: {error_msg}")
                 continue  # Try next config
         
         # All configs failed
@@ -170,9 +216,13 @@ def init_camera():
         camera = None
         
     except Exception as e:
-        print(f"Camera initialization error: {e}")
-        import traceback
-        traceback.print_exc()
+        sys.stderr = _original_stderr
+        error_msg = str(e)
+        print(f"Camera initialization error: {error_msg}")
+        # Only print full traceback if it's not a known pipeline error
+        if not any(err in error_msg for err in ['pisp', 'pipeline', 'bcm2835', 'imx708']):
+            import traceback
+            traceback.print_exc()
         close_camera()
         camera = None
 
