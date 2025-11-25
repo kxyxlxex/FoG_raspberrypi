@@ -118,7 +118,7 @@ class DeviceModel:
                     # 在退出时停止通知 Stop notification on exit
                     try:
                         if notify_characteristic and client.is_connected:
-                    await client.stop_notify(notify_characteristic.uuid)
+                            await client.stop_notify(notify_characteristic.uuid)
                             print("Notifications stopped")
                     except Exception as e:
                         print(f"Error stopping notifications: {e}")

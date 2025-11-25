@@ -15,7 +15,7 @@
 
         body {
             font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            background: #f5f5f5;
             min-height: 100vh;
             padding: 20px;
             color: #333;
@@ -39,7 +39,7 @@
         }
 
         h1 {
-            color: #667eea;
+            color: #333;
             font-size: 2em;
         }
 
@@ -62,11 +62,11 @@
         }
 
         .status-indicator.connecting {
-            background: #ff9800;
+            background: #666;
         }
 
         .status-indicator.error {
-            background: #f44336;
+            background: #999;
         }
 
         @keyframes pulse {
@@ -92,22 +92,21 @@
         }
 
         .btn-primary {
-            background: #667eea;
+            background: #333;
             color: white;
         }
 
         .btn-primary:hover {
-            background: #5568d3;
-            transform: translateY(-2px);
+            background: #555;
         }
 
         .btn-danger {
-            background: #f44336;
+            background: #666;
             color: white;
         }
 
         .btn-danger:hover {
-            background: #d32f2f;
+            background: #888;
         }
 
         .btn:disabled {
@@ -130,7 +129,7 @@
         }
 
         .card h2 {
-            color: #667eea;
+            color: #333;
             margin-bottom: 15px;
             font-size: 1.3em;
         }
@@ -175,18 +174,18 @@
         }
 
         .message.info {
-            background: #e3f2fd;
-            color: #1976d2;
+            background: #e0e0e0;
+            color: #333;
         }
 
         .message.error {
-            background: #ffebee;
-            color: #c62828;
+            background: #e0e0e0;
+            color: #666;
         }
 
         .message.success {
-            background: #e8f5e9;
-            color: #2e7d32;
+            background: #e0e0e0;
+            color: #333;
         }
 
         .device-item {
@@ -200,8 +199,8 @@
         }
 
         .device-item:hover {
-            background: #e3f2fd;
-            border-color: #667eea;
+            background: #e0e0e0;
+            border-color: #999;
         }
 
         .device-name {
@@ -340,9 +339,9 @@
             data: {
                 labels: [],
                 datasets: [
-                    { label: 'X', data: [], borderColor: 'rgb(255, 99, 132)', backgroundColor: 'rgba(255, 99, 132, 0.2)' },
-                    { label: 'Y', data: [], borderColor: 'rgb(54, 162, 235)', backgroundColor: 'rgba(54, 162, 235, 0.2)' },
-                    { label: 'Z', data: [], borderColor: 'rgb(75, 192, 192)', backgroundColor: 'rgba(75, 192, 192, 0.2)' }
+                    { label: 'X', data: [], borderColor: '#333', backgroundColor: 'rgba(51, 51, 51, 0.1)' },
+                    { label: 'Y', data: [], borderColor: '#666', backgroundColor: 'rgba(102, 102, 102, 0.1)' },
+                    { label: 'Z', data: [], borderColor: '#999', backgroundColor: 'rgba(153, 153, 153, 0.1)' }
                 ]
             }
         });
@@ -532,7 +531,7 @@
             document.getElementById('processBtn').disabled = true;
             document.getElementById('cameraStatus').textContent = 'Recording...';
             document.getElementById('recordingStatus').textContent = 'Recording video...';
-            document.getElementById('recordingStatus').style.color = '#f44336';
+                document.getElementById('recordingStatus').style.color = '#666';
             
             socket.emit('start_video_recording');
         }
@@ -550,7 +549,7 @@
             
             document.getElementById('processBtn').disabled = true;
             document.getElementById('processingStatus').textContent = 'Processing with MediaPipe...';
-            document.getElementById('processingStatus').style.color = '#ff9800';
+                document.getElementById('processingStatus').style.color = '#666';
             socket.emit('process_video', { video_file: currentVideoFile });
         }
 
@@ -563,7 +562,7 @@
                 document.getElementById('stopBtn').disabled = true;
                 document.getElementById('cameraStatus').textContent = 'Recording complete';
                 document.getElementById('recordingStatus').textContent = `Video saved: ${data.video_file}`;
-                document.getElementById('recordingStatus').style.color = '#4caf50';
+                document.getElementById('recordingStatus').style.color = '#333';
                 currentVideoFile = data.video_file;
                 document.getElementById('processBtn').disabled = false;
             } else if (data.status === 'error') {
@@ -572,14 +571,14 @@
                 document.getElementById('stopBtn').disabled = true;
                 document.getElementById('cameraStatus').textContent = 'Error';
                 document.getElementById('recordingStatus').textContent = `Error: ${data.message}`;
-                document.getElementById('recordingStatus').style.color = '#f44336';
+                document.getElementById('recordingStatus').style.color = '#666';
             }
         });
 
         socket.on('processing_status', (data) => {
             if (data.status === 'complete') {
                 document.getElementById('processingStatus').textContent = 'Processing complete!';
-                document.getElementById('processingStatus').style.color = '#4caf50';
+                document.getElementById('processingStatus').style.color = '#333';
                 document.getElementById('processBtn').disabled = false;
                 
                 // Show download links
@@ -587,8 +586,8 @@
                 fileLinks.innerHTML = `
                     <div style="margin-top: 10px;">
                         <strong>Files available:</strong><br>
-                        <a href="/download/${data.video_file}" download style="color: #667eea; text-decoration: underline; margin-right: 15px;">Download Video</a>
-                        <a href="/download/${data.results_file}" download style="color: #667eea; text-decoration: underline;">Download MediaPipe Results (JSON)</a>
+                        <a href="/download/${data.video_file}" download style="color: #333; text-decoration: underline; margin-right: 15px;">Download Video</a>
+                        <a href="/download/${data.results_file}" download style="color: #333; text-decoration: underline;">Download MediaPipe Results (JSON)</a>
                     </div>
                     <div style="margin-top: 5px; font-size: 0.85em; color: #666;">
                         Files saved on Pi: ${data.video_file} and ${data.results_file}
@@ -596,7 +595,7 @@
                 `;
             } else if (data.status === 'error') {
                 document.getElementById('processingStatus').textContent = `Error: ${data.message}`;
-                document.getElementById('processingStatus').style.color = '#f44336';
+                document.getElementById('processingStatus').style.color = '#666';
                 document.getElementById('processBtn').disabled = false;
             } else if (data.status === 'processing') {
                 document.getElementById('processingStatus').textContent = data.message || 'Processing...';
