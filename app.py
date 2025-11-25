@@ -300,23 +300,50 @@ def download_file(filename):
 
 @app.route('/camera_stream')
 def camera_stream():
+    # Check if libcamera-still is available
+    try:
+        subprocess.run(["which", "libcamera-still"], capture_output=True, check=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        return "libcamera-apps not installed. Run: sudo apt install -y libcamera-apps", 503
+    
     def generate():
         while True:
             try:
                 cmd = ["libcamera-still", "--width", "640", "--height", "480", 
                        "--timeout", "1", "--nopreview", "--output", "-"]
-                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=1)
+                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1)
                 if result.returncode == 0 and result.stdout:
                     yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + result.stdout + b'\r\n')
                     time.sleep(0.033)
                 else:
+                    error_msg = result.stderr.decode() if result.stderr else "Camera capture failed"
+                    print(f"Camera error: {error_msg}")
                     time.sleep(0.1)
-            except:
+            except FileNotFoundError:
+                yield (b'--frame\r\nContent-Type: text/plain\r\n\r\nlibcamera-still not found\r\n')
+                time.sleep(1)
+            except subprocess.TimeoutExpired:
+                time.sleep(0.1)
+            except Exception as e:
+                print(f"Camera stream error: {e}")
                 time.sleep(0.1)
     return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 @socketio.on('start_camera_stream')
 def handle_start_camera_stream():
+    # Check if libcamera-still is available before starting
+    try:
+        result = subprocess.run(["which", "libcamera-still"], capture_output=True, text=True)
+        if result.returncode != 0:
+            emit('camera_stream_status', {
+                'status': 'error', 
+                'message': 'libcamera-apps not installed. Run: sudo apt install -y libcamera-apps'
+            })
+            return
+    except Exception as e:
+        emit('camera_stream_status', {'status': 'error', 'message': f'Error checking camera: {str(e)}'})
+        return
+    
     emit('camera_stream_status', {'status': 'started', 'url': '/camera_stream'})
 
 @socketio.on('stop_camera_stream')

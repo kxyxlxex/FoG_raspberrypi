@@ -563,6 +563,16 @@
                 console.log('Camera stream started');
             } else if (data.status === 'stopped') {
                 console.log('Camera stream stopped');
+            } else if (data.status === 'error') {
+                console.error('Camera stream error:', data.message);
+                document.getElementById('cameraStatus').textContent = 'Error: ' + data.message;
+                document.getElementById('cameraStatus').style.display = 'block';
+                document.getElementById('cameraStream').style.display = 'none';
+                document.getElementById('startCameraBtn').style.display = 'inline-block';
+                document.getElementById('stopCameraBtn').style.display = 'none';
+                document.getElementById('recordingStatus').textContent = data.message;
+                document.getElementById('recordingStatus').style.color = '#666';
+                cameraStreamActive = false;
             }
         });
 
