@@ -300,26 +300,41 @@ def download_file(filename):
 
 def find_libcamera_command(cmd_name):
     """Find libcamera command in common locations"""
-    # Try which first
+    # Try running directly first (most reliable)
     try:
-        result = subprocess.run(["which", cmd_name], capture_output=True, text=True)
+        test_result = subprocess.run([cmd_name, "--help"], capture_output=True, timeout=2)
+        # --help usually returns 0 or 1, both are fine
+        if test_result.returncode in [0, 1]:
+            return cmd_name
+    except FileNotFoundError:
+        pass
+    except:
+        pass
+    
+    # Try which
+    try:
+        result = subprocess.run(["which", cmd_name], capture_output=True, text=True, timeout=1)
         if result.returncode == 0 and result.stdout.strip():
             return result.stdout.strip()
     except:
         pass
     
     # Try common paths
-    common_paths = ["/usr/bin/", "/usr/local/bin/"]
+    common_paths = ["/usr/bin/", "/usr/local/bin/", "/opt/vc/bin/"]
     for path in common_paths:
         full_path = path + cmd_name
         if Path(full_path).exists():
             return full_path
     
-    # Try running directly (might be in PATH but which fails)
+    # Try to find any libcamera command to verify package is installed
     try:
-        test_result = subprocess.run([cmd_name, "--help"], capture_output=True, timeout=1)
-        if test_result.returncode == 0 or test_result.returncode == 1:  # --help usually returns 1
-            return cmd_name
+        result = subprocess.run(["dpkg", "-L", "libcamera-apps"], capture_output=True, text=True, timeout=2)
+        if result.returncode == 0:
+            # Package is installed, check if command exists in package files
+            for line in result.stdout.split('\n'):
+                if cmd_name in line and ('/bin/' in line or '/usr/bin/' in line):
+                    if Path(line.strip()).exists():
+                        return line.strip()
     except:
         pass
     
@@ -330,7 +345,17 @@ def camera_stream():
     # Check if libcamera-still is available
     libcamera_still = find_libcamera_command("libcamera-still")
     if not libcamera_still:
-        return "libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps", 503
+        # Try alternative: maybe it's just 'rpicam-still' on newer systems
+        libcamera_still = find_libcamera_command("rpicam-still")
+        if not libcamera_still:
+            # Check if package is installed but command missing
+            try:
+                pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
+                if "libcamera-apps" in pkg_check.stdout:
+                    return "libcamera-apps is installed but libcamera-still command not found. Try: sudo apt install --reinstall libcamera-apps", 503
+            except:
+                pass
+            return "libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps", 503
     
     def generate():
         while True:
@@ -360,11 +385,28 @@ def handle_start_camera_stream():
     # Check if libcamera-still is available before starting
     libcamera_still = find_libcamera_command("libcamera-still")
     if not libcamera_still:
-        emit('camera_stream_status', {
-            'status': 'error', 
-            'message': 'libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps'
-        })
-        return
+        # Try alternative command name
+        libcamera_still = find_libcamera_command("rpicam-still")
+        if not libcamera_still:
+            # Check if package is installed
+            try:
+                pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
+                if "libcamera-apps" in pkg_check.stdout:
+                    emit('camera_stream_status', {
+                        'status': 'error', 
+                        'message': 'libcamera-apps installed but libcamera-still not found. Try: sudo apt install --reinstall libcamera-apps'
+                    })
+                else:
+                    emit('camera_stream_status', {
+                        'status': 'error', 
+                        'message': 'libcamera-still not found. Run: sudo apt install -y libcamera-apps'
+                    })
+            except:
+                emit('camera_stream_status', {
+                    'status': 'error', 
+                    'message': 'libcamera-still not found. Run: sudo apt install -y libcamera-apps'
+                })
+            return
     
     # Check if camera is enabled
     try:
@@ -395,13 +437,34 @@ def handle_test_camera():
     # Check 1: Is libcamera-hello installed?
     libcamera_hello = find_libcamera_command("libcamera-hello")
     if not libcamera_hello:
-        emit('camera_test', {
-            'status': 'error', 
-            'message': 'libcamera-hello not found',
-            'details': 'libcamera-apps may be installed but commands not in PATH. Try: sudo apt install -y libcamera-apps',
-            'diagnostics': ['❌ libcamera-hello not found']
-        })
-        return
+        # Try alternative command name
+        libcamera_hello = find_libcamera_command("rpicam-hello")
+        if not libcamera_hello:
+            # Check if package is installed
+            try:
+                pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
+                if "libcamera-apps" in pkg_check.stdout:
+                    emit('camera_test', {
+                        'status': 'error', 
+                        'message': 'libcamera-apps installed but commands not found',
+                        'details': 'Package is installed but libcamera-hello/libcamera-still commands missing. Try: sudo apt install --reinstall libcamera-apps',
+                        'diagnostics': ['❌ libcamera-hello not found', '✅ libcamera-apps package is installed']
+                    })
+                else:
+                    emit('camera_test', {
+                        'status': 'error', 
+                        'message': 'libcamera-hello not found',
+                        'details': 'Run: sudo apt install -y libcamera-apps',
+                        'diagnostics': ['❌ libcamera-hello not found', '❌ libcamera-apps package not found']
+                    })
+            except:
+                emit('camera_test', {
+                    'status': 'error', 
+                    'message': 'libcamera-hello not found',
+                    'details': 'Run: sudo apt install -y libcamera-apps',
+                    'diagnostics': ['❌ libcamera-hello not found']
+                })
+            return
     diagnostics.append(f'✅ libcamera-hello found at: {libcamera_hello}')
     
     # Check 2: Is camera hardware enabled?
