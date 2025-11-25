@@ -563,6 +563,11 @@
                 console.log('Camera stream started');
             } else if (data.status === 'stopped') {
                 console.log('Camera stream stopped');
+            } else if (data.status === 'warning') {
+                console.warn('Camera stream warning:', data.message);
+                document.getElementById('recordingStatus').textContent = 'Warning: ' + data.message;
+                document.getElementById('recordingStatus').style.color = '#666';
+                // Don't block the stream, just show warning
             } else if (data.status === 'error') {
                 console.error('Camera stream error:', data.message);
                 document.getElementById('cameraStatus').textContent = 'Error: ' + data.message;

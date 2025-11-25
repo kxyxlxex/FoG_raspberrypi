@@ -430,20 +430,42 @@ def handle_start_camera_stream():
                 })
             return
     
-    # Check if camera is enabled
+    # Check if camera is enabled (but don't block - try anyway)
+    camera_status = None
     try:
         result = subprocess.run(["vcgencmd", "get_camera"], capture_output=True, text=True, timeout=2)
-        if "detected=1" not in result.stdout:
-            emit('camera_stream_status', {
-                'status': 'error',
-                'message': 'Camera not detected. Check camera connection and enable in raspi-config or /boot/config.txt'
-            })
-            return
+        if "detected=1" in result.stdout:
+            camera_status = "detected"
+            print("Camera hardware detected via vcgencmd")
+        elif "detected=0" in result.stdout:
+            camera_status = "not_detected"
+            print("Warning: vcgencmd reports camera not detected")
+        else:
+            print(f"vcgencmd output: {result.stdout}")
     except FileNotFoundError:
-        # vcgencmd might not be available, but continue anyway
-        pass
+        print("vcgencmd not available - continuing anyway")
     except Exception as e:
         print(f"Warning: Could not check camera status: {e}")
+    
+    # Try to actually test the camera with a quick command
+    if camera_status == "not_detected":
+        print("Attempting to test camera with rpicam-hello...")
+        try:
+            test_cmd = find_libcamera_command("rpicam-hello") or find_libcamera_command("libcamera-hello")
+            if test_cmd:
+                test_result = subprocess.run([test_cmd, "--list-cameras"], capture_output=True, text=True, timeout=3)
+                if test_result.returncode == 0 and test_result.stdout:
+                    print(f"Camera test successful: {test_result.stdout[:100]}")
+                    camera_status = "working"  # Override vcgencmd result if camera actually works
+        except Exception as e:
+            print(f"Camera test failed: {e}")
+    
+    if camera_status == "not_detected":
+        emit('camera_stream_status', {
+            'status': 'warning',
+            'message': 'Camera hardware not detected. Trying anyway - ensure camera is connected and enabled: sudo raspi-config > Interface Options > Camera'
+        })
+        # Don't return - let it try anyway, sometimes vcgencmd is wrong
     
     emit('camera_stream_status', {'status': 'started', 'url': '/camera_stream'})
 
