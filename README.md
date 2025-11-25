@@ -74,6 +74,49 @@ A web-based real-time visualization system for WiT Motion BWT901BLE5.0 IMU devic
 
 6. **View real-time data** in the various charts and data displays
 
+## Pose Capture & MediaPipe Processing
+
+If you also want to collect video with the Pi Camera module and run MediaPipe Pose
+Landmarker locally (inspired by the official sample app [1]), use the standalone
+`pose_capture.py` utility:
+
+### Prerequisites
+
+```bash
+sudo apt update
+sudo apt install -y libcamera-apps ffmpeg
+source venv/bin/activate
+pip install -r requirements.txt  # installs mediapipe + opencv
+```
+
+### Record + Analyze in one step
+
+```bash
+python3 pose_capture.py \
+  --record-duration 8 \
+  --sample-name livingroom_demo
+```
+
+- Records 8 seconds of 1280x720 video via `libcamera-vid`
+- Saves the clip at `captures/livingroom_demo.mp4`
+- Downloads (once) the MediaPipe `pose_landmarker_lite.task` model to `models/`
+- Runs pose inference frame-by-frame and writes JSON results to
+  `captures/livingroom_demo_pose.json`
+
+### Analyze an existing clip
+
+```bash
+python3 pose_capture.py --skip-record \
+  --video-path /path/to/clip.mp4 \
+  --results-path /tmp/clip_pose.json
+```
+
+Each JSON entry contains `frame_index`, `timestamp_ms`, and the 33 pose landmarks per
+frame (x/y/z coordinates). You can limit processing time with `--max-frames 120` for
+quick smoke tests.
+
+[1]: https://github.com/google-ai-edge/mediapipe-samples/tree/main/examples/pose_landmarker/ios
+
 ## Web Interface
 
 The web interface displays:
