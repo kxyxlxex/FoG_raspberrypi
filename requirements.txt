@@ -7,3 +7,7 @@ mediapipe==0.10.14
 opencv-python-headless==4.9.0.80
 picamera2==0.3.12
 simplejpeg
+
+# System packages (install via apt on Raspberry Pi):
+# - libcamera-apps (for libcamera-vid command)
+# - python3-libcamera (system libcamera module)

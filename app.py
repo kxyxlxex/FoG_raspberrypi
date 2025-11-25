@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import warnings
 import sys
+import os
 import time
 import signal
 import threading
@@ -10,7 +11,7 @@ from pathlib import Path
 from datetime import datetime
 from io import StringIO
 
-# Suppress cpuinfo warnings
+# Suppress cpuinfo warnings (harmless ARM CPU feature detection errors)
 warnings.filterwarnings('ignore', category=RuntimeWarning)
 warnings.filterwarnings('ignore', message='.*cpuinfo.*')
 warnings.filterwarnings('ignore', message='.*prctl.*')
@@ -22,6 +23,9 @@ try:
     sys.stderr = _stderr_buffer
     import mediapipe as mp
     sys.stderr = _original_stderr
+    stderr_content = _stderr_buffer.getvalue()
+    if stderr_content and 'cpuinfo' not in stderr_content.lower() and 'prctl' not in stderr_content.lower():
+        print(stderr_content, file=_original_stderr, end='')
 except Exception:
     sys.stderr = _original_stderr
     import mediapipe as mp
@@ -95,45 +99,44 @@ def init_camera():
     """Initialize Raspberry Pi Camera Module"""
     global camera
     close_camera()
-    time.sleep(0.5)
+    time.sleep(1.0)
     
-    # Suppress camera driver stderr messages (pipeline errors, etc.)
-    _original_stderr = sys.stderr
+    # Check if app is already running and kill other instances
     try:
-        _stderr_buffer = StringIO()
-        sys.stderr = _stderr_buffer
+        result = subprocess.run(['pgrep', '-f', 'python.*app.py'], 
+                              capture_output=True, timeout=2)
+        pids = [pid for pid in result.stdout.decode().strip().split('\n') if pid]
+        current_pid = str(os.getpid())
+        other_pids = [pid for pid in pids if pid != current_pid]
+        if other_pids:
+            print(f"WARNING: Found other app.py processes: {other_pids}")
+            print("Killing other instances...")
+            for pid in other_pids:
+                try:
+                    subprocess.run(['kill', '-9', pid], timeout=1)
+                except:
+                    pass
+            time.sleep(2)
+    except:
+        pass
+    
+    # Check what's using camera right before initialization
+    try:
+        result = subprocess.run(['lsof', '/dev/media*', '/dev/video*'], 
+                              capture_output=True, timeout=2)
+        if result.stdout:
+            print("Processes using camera devices:")
+            print(result.stdout.decode())
+        else:
+            print("No processes found using camera devices")
+    except:
+        pass
+    
+    try:
+        print("Initializing camera...")
+        camera = Picamera2()
         
-        try:
-            camera = Picamera2()
-            
-            # Check if camera info is available
-            try:
-                camera_info = camera.camera_properties
-                print(f"Camera detected: {camera_info.get('Model', 'Unknown')}")
-            except:
-                pass
-            
-        except Exception as e:
-            sys.stderr = _original_stderr
-            error_msg = str(e)
-            print(f"Camera initialization error: {error_msg}")
-            
-            # Check for specific error patterns
-            if "Failed to register camera" in error_msg or "pisp" in error_msg.lower():
-                print("\nTroubleshooting:")
-                print("1. Ensure camera is properly connected to the CSI port")
-                print("2. Try updating system firmware: sudo rpi-update")
-                print("3. Update camera drivers: sudo apt update && sudo apt upgrade")
-                print("4. Check camera module compatibility with your Pi model")
-                print("5. Verify camera is enabled: sudo raspi-config > Interface Options > Camera")
-            
-            close_camera()
-            camera = None
-            return
-        
-        sys.stderr = _original_stderr
-        
-        # Try different configurations
+        # Try configurations in order
         configs = [
             lambda: camera.create_video_configuration(
                 main={"size": (640, 480), "format": "RGB888"},
@@ -150,23 +153,26 @@ def init_camera():
             lambda: camera.create_video_configuration(),
         ]
         
-        for i, config_func in enumerate(configs):
+        for config_func in configs:
             try:
                 video_config = config_func()
                 camera.configure(video_config)
                 camera.start()
-                print(f"Camera initialized successfully with config {i+1}")
+                print("Camera initialized successfully")
                 return
             except Exception as e:
-                print(f"Config {i+1} failed: {e}")
-                continue
+                print(f"Config failed: {e}")
+                continue  # Try next config
         
+        # All configs failed
+        print("All camera configurations failed")
         close_camera()
         camera = None
-        print("All camera configurations failed. Camera may not be compatible or properly configured.")
+        
     except Exception as e:
-        sys.stderr = _original_stderr
-        print(f"Unexpected camera initialization error: {e}")
+        print(f"Camera initialization error: {e}")
+        import traceback
+        traceback.print_exc()
         close_camera()
         camera = None
 
@@ -185,14 +191,11 @@ def generate_frames():
             if camera:
                 try:
                     frame = camera.capture_array()
-                    if len(frame.shape) == 3 and frame.shape[2] == 4:
+                    if frame.shape[2] == 4:  # XRGB8888 format
                         frame = frame[:, :, :3]
                     elif len(frame.shape) != 3 or frame.shape[2] != 3:
                         if len(frame.shape) == 2:
                             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
-                        else:
-                            time.sleep(0.033)
-                            continue
                 except Exception as e:
                     print(f"Error capturing frame: {e}")
                     frame = None
@@ -202,7 +205,7 @@ def generate_frames():
                 cv2.putText(frame, "Camera not available", (150, 240),
                            cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
             else:
-                frame = cv2.flip(frame, 1)
+                frame = cv2.flip(frame, 1)  # Mirror effect
                 results = pose.process(frame)
                 
                 if results.pose_landmarks:
@@ -214,7 +217,8 @@ def generate_frames():
             
             ret, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if ret:
-                yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
+                yield (b'--frame\r\n'
+                       b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
         
         time.sleep(0.033)
 
@@ -446,10 +450,21 @@ def cleanup():
     """Cleanup resources"""
     close_camera()
     if device:
-        device.closeDevice()
+        try:
+            device.closeDevice()
+        except:
+            pass
+    # Clean up async loop if running
+    global loop
+    if loop and not loop.is_closed():
+        try:
+            loop.call_soon_threadsafe(loop.stop)
+        except:
+            pass
 
 if __name__ == '__main__':
     def signal_handler(sig, frame):
+        """Handle shutdown signals gracefully"""
         print("\nShutting down...")
         cleanup()
         sys.exit(0)
