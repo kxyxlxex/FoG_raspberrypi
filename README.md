@@ -155,11 +155,44 @@ Each sensor has:
 - Ensure you have proper permissions (may need to run with `sudo` on some systems)
 - Verify the device name contains "WT" or "BWT901" (check device_model.py for scanning logic)
 
-### Web Interface Not Loading
-- Check that the Flask server is running and no errors are displayed
-- Verify the Raspberry Pi's IP address: `hostname -I`
-- Ensure port 5000 is not blocked by firewall
-- Try accessing from the Raspberry Pi itself first: `http://localhost:5000`
+### Web Interface Not Loading / Cannot Connect to Pi
+- **Check that the Flask server is running**:
+  ```bash
+  ps aux | grep app.py
+  ```
+  If not running, start it:
+  ```bash
+  source venv/bin/activate
+  python3 app.py
+  ```
+
+- **Verify the Raspberry Pi's IP address**:
+  ```bash
+  hostname -I
+  ```
+  Use this IP address to connect: `http://<ip-address>:8080`
+
+- **Check firewall settings**:
+  ```bash
+  sudo ufw status
+  ```
+  If firewall is active, allow port 8080:
+  ```bash
+  sudo ufw allow 8080/tcp
+  sudo ufw reload
+  ```
+
+- **Test local connection first** (on the Pi):
+  ```bash
+  curl http://localhost:8080
+  ```
+  If this works but external connection doesn't, it's likely a firewall or network issue.
+
+- **Common issues**:
+  - Both devices must be on the same network (WiFi or Ethernet)
+  - Router AP isolation may prevent device-to-device communication
+  - Your computer's firewall may be blocking the connection
+  - Try connecting via Ethernet instead of WiFi for more reliable connection
 
 ## Project Structure
 

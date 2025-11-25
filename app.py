@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-from flask import Flask, render_template, send_file, Response
+from flask import Flask, render_template, send_file
 from flask_socketio import SocketIO, emit
 import asyncio
 import threading
@@ -23,8 +23,6 @@ loop = None
 # Video recording state
 recording_process = None
 current_video_file = None
-camera_stream_process = None
-camera_stream_active = False
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -140,6 +138,57 @@ def run_async_loop(device_address=None, device_name=None):
             loop.close()
         loop = None
 
+def find_libcamera_command(cmd_name):
+    """Find libcamera command in common locations"""
+    try:
+        test_result = subprocess.run([cmd_name, "--help"], capture_output=True, timeout=2)
+        if test_result.returncode in [0, 1]:
+            return cmd_name
+    except FileNotFoundError:
+        pass
+    except Exception:
+        pass
+    
+    try:
+        result = subprocess.run(["which", cmd_name], capture_output=True, text=True, timeout=1)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except Exception:
+        pass
+    
+    common_paths = ["/usr/bin/", "/usr/local/bin/", "/opt/vc/bin/"]
+    for path in common_paths:
+        full_path = path + cmd_name
+        if Path(full_path).exists():
+            return full_path
+    
+    return None
+
+def process_video_automatically(video_file):
+    """Automatically process video with MediaPipe after recording"""
+    def process_in_background():
+        try:
+            video_path = CAPTURE_DIR / video_file
+            if not video_path.exists():
+                emit_socketio('processing_status', {'status': 'error', 'message': f'Video file not found: {video_file}'})
+                return
+            
+            results_file = video_file.replace('.mp4', '_pose.json')
+            results_path = CAPTURE_DIR / results_file
+            
+            emit_socketio('processing_status', {'status': 'processing', 'message': 'Processing video with MediaPipe...'})
+            run_pose_landmarker(video_path=video_path, results_path=results_path, model_path=DEFAULT_MODEL_PATH, max_frames=None)
+            emit_socketio('processing_status', {
+                'status': 'complete', 
+                'video_file': video_file, 
+                'results_file': results_file,
+                'message': f'Processing complete! Results saved to {results_file}'
+            })
+        except Exception as e:
+            emit_socketio('processing_status', {'status': 'error', 'message': str(e)})
+    
+    threading.Thread(target=process_in_background, daemon=True).start()
+
 @app.route('/')
 def index():
     """Serve the main web page"""
@@ -210,25 +259,17 @@ def handle_disconnect_device():
 
 @socketio.on('start_video_recording')
 def handle_start_video_recording():
-    global recording_process, current_video_file, camera_stream_active
+    global recording_process, current_video_file
     
     try:
         if recording_process and recording_process.poll() is None:
             emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
             return
         
-        # Stop camera stream if active (camera can only be used by one process at a time)
-        if camera_stream_active:
-            print("Stopping camera stream before recording...")
-            camera_stream_active = False
-            # Give the camera a moment to release
-            time.sleep(1)
-        
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         current_video_file = f"capture_{timestamp}.mp4"
         video_path = CAPTURE_DIR / current_video_file
         
-        # Use libcamera-vid
         libcamera_vid = find_libcamera_command("libcamera-vid")
         if not libcamera_vid:
             emit('recording_status', {'status': 'error', 'message': 'Video recording command not found. Run: sudo apt install -y libcamera-apps'})
@@ -244,11 +285,6 @@ def handle_start_video_recording():
         if recording_process.poll() is not None:
             stdout, stderr = recording_process.communicate()
             error_msg = stderr or stdout or 'Recording failed'
-            
-            # Check for common camera busy errors
-            if "Device or resource busy" in error_msg or "Pipeline handler in use" in error_msg:
-                error_msg = "Camera is busy. Please stop the camera stream first, wait a moment, then try recording again."
-            
             print(f"Recording failed: {error_msg}")
             emit('recording_status', {'status': 'error', 'message': error_msg})
             recording_process = None
@@ -276,6 +312,8 @@ def handle_stop_video_recording():
             video_path = CAPTURE_DIR / current_video_file
             if video_path.exists() and video_path.stat().st_size > 0:
                 emit('recording_status', {'status': 'stopped', 'video_file': current_video_file})
+                # Automatically process video with MediaPipe
+                process_video_automatically(current_video_file)
             else:
                 emit('recording_status', {'status': 'error', 'message': 'No video file created'})
         else:
@@ -284,31 +322,6 @@ def handle_stop_video_recording():
         emit('recording_status', {'status': 'error', 'message': str(e)})
     finally:
         recording_process = None
-
-@socketio.on('process_video')
-def handle_process_video(data):
-    video_file = data.get('video_file')
-    if not video_file:
-        emit('processing_status', {'status': 'error', 'message': 'No video file specified'})
-        return
-    
-    def process_in_background():
-        try:
-            video_path = CAPTURE_DIR / video_file
-            if not video_path.exists():
-                emit('processing_status', {'status': 'error', 'message': f'Video file not found: {video_file}'})
-                return
-            
-            results_file = video_file.replace('.mp4', '_pose.json')
-            results_path = CAPTURE_DIR / results_file
-            
-            emit('processing_status', {'status': 'processing', 'message': 'Running MediaPipe...'})
-            run_pose_landmarker(video_path=video_path, results_path=results_path, model_path=DEFAULT_MODEL_PATH, max_frames=None)
-            emit('processing_status', {'status': 'complete', 'video_file': str(video_path), 'results_file': str(results_path)})
-        except Exception as e:
-            emit('processing_status', {'status': 'error', 'message': str(e)})
-    
-    threading.Thread(target=process_in_background, daemon=True).start()
 
 @app.route('/download/<filename>')
 def download_file(filename):
@@ -320,303 +333,7 @@ def download_file(filename):
     except Exception as e:
         return f"Error: {str(e)}", 500
 
-def find_libcamera_command(cmd_name):
-    """Find libcamera command in common locations"""
-    # Try running directly first (most reliable)
-    try:
-        test_result = subprocess.run([cmd_name, "--help"], capture_output=True, timeout=2)
-        # --help usually returns 0 or 1, both are fine
-        if test_result.returncode in [0, 1]:
-            print(f"✓ Found {cmd_name} via direct execution")
-            return cmd_name
-    except FileNotFoundError:
-        pass
-    except Exception as e:
-        print(f"Direct execution test failed for {cmd_name}: {e}")
-    
-    # Try which
-    try:
-        result = subprocess.run(["which", cmd_name], capture_output=True, text=True, timeout=1)
-        if result.returncode == 0 and result.stdout.strip():
-            found_path = result.stdout.strip()
-            print(f"✓ Found {cmd_name} via which: {found_path}")
-            return found_path
-    except Exception as e:
-        print(f"which command failed for {cmd_name}: {e}")
-    
-    # Try common paths
-    common_paths = ["/usr/bin/", "/usr/local/bin/", "/opt/vc/bin/"]
-    for path in common_paths:
-        full_path = path + cmd_name
-        if Path(full_path).exists():
-            print(f"✓ Found {cmd_name} at: {full_path}")
-            return full_path
-    
-    # Try to find any libcamera command to verify package is installed
-    try:
-        result = subprocess.run(["dpkg", "-L", "libcamera-apps"], capture_output=True, text=True, timeout=2)
-        if result.returncode == 0:
-            # Package is installed, check if command exists in package files
-            for line in result.stdout.split('\n'):
-                if cmd_name in line and ('/bin/' in line or '/usr/bin/' in line):
-                    if Path(line.strip()).exists():
-                        found_path = line.strip()
-                        print(f"✓ Found {cmd_name} via dpkg: {found_path}")
-                        return found_path
-    except Exception as e:
-        print(f"dpkg check failed: {e}")
-    
-    print(f"✗ Could not find {cmd_name} anywhere")
-    return None
-
-@app.route('/camera_stream')
-def camera_stream():
-    print("=== Camera stream requested ===")
-    # Use libcamera-still
-    libcamera_still = find_libcamera_command("libcamera-still")
-    if not libcamera_still:
-        # Check if package is installed but command missing
-        try:
-            pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
-            if "libcamera-apps" in pkg_check.stdout:
-                error_msg = "libcamera-apps is installed but camera commands not found. Try: sudo apt install --reinstall libcamera-apps"
-                print(f"ERROR: {error_msg}")
-                return error_msg, 503
-        except Exception as e:
-            print(f"Error checking package: {e}")
-        error_msg = "Camera commands not found. libcamera-apps may not be installed. Run: sudo apt install -y libcamera-apps"
-        print(f"ERROR: {error_msg}")
-        return error_msg, 503
-    
-    print(f"Using camera command: {libcamera_still}")
-    
-    def generate():
-        global camera_stream_active
-        print("Starting camera stream generation...")
-        camera_stream_active = True
-        while camera_stream_active:
-            try:
-                cmd = [libcamera_still, "--width", "640", "--height", "480", 
-                       "--timeout", "1", "--nopreview", "--output", "-"]
-                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1)
-                if result.returncode == 0 and result.stdout:
-                    yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + result.stdout + b'\r\n')
-                    time.sleep(0.033)
-                else:
-                    error_msg = result.stderr.decode() if result.stderr else "Camera capture failed"
-                    print(f"Camera error: {error_msg}")
-                    time.sleep(0.1)
-            except FileNotFoundError:
-                yield (b'--frame\r\nContent-Type: text/plain\r\n\r\nlibcamera-still not found\r\n')
-                time.sleep(1)
-            except subprocess.TimeoutExpired:
-                time.sleep(0.1)
-            except Exception as e:
-                print(f"Camera stream error: {e}")
-                if "Device or resource busy" in str(e) or "Pipeline handler in use" in str(e):
-                    print("Camera is busy, stopping stream...")
-                    camera_stream_active = False
-                    break
-                time.sleep(0.1)
-        print("Camera stream generation stopped")
-    return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
-
-@socketio.on('start_camera_stream')
-def handle_start_camera_stream():
-    global camera_stream_active, recording_process
-    
-    # Stop recording if in progress (camera can only be used by one process at a time)
-    if recording_process and recording_process.poll() is None:
-        print("Stopping video recording before starting camera stream...")
-        recording_process.terminate()
-        try:
-            recording_process.communicate(timeout=2)
-        except:
-            recording_process.kill()
-        recording_process = None
-        time.sleep(1)  # Give camera time to release
-    
-    # Check if camera command is available
-    libcamera_still = find_libcamera_command("libcamera-still")
-    if not libcamera_still:
-        # Check if package is installed
-        try:
-            pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
-            if "libcamera-apps" in pkg_check.stdout:
-                emit('camera_stream_status', {
-                    'status': 'error', 
-                    'message': 'libcamera-apps installed but camera commands not found. Try: sudo apt install --reinstall libcamera-apps'
-                })
-            else:
-                emit('camera_stream_status', {
-                    'status': 'error', 
-                    'message': 'Camera commands not found. Run: sudo apt install -y libcamera-apps'
-                })
-        except:
-            emit('camera_stream_status', {
-                'status': 'error', 
-                'message': 'Camera commands not found. Run: sudo apt install -y libcamera-apps'
-            })
-        return
-    
-    # Check if camera is enabled (but don't block - try anyway)
-    camera_status = None
-    try:
-        result = subprocess.run(["vcgencmd", "get_camera"], capture_output=True, text=True, timeout=2)
-        if "detected=1" in result.stdout:
-            camera_status = "detected"
-            print("Camera hardware detected via vcgencmd")
-        elif "detected=0" in result.stdout:
-            camera_status = "not_detected"
-            print("Warning: vcgencmd reports camera not detected")
-        else:
-            print(f"vcgencmd output: {result.stdout}")
-    except FileNotFoundError:
-        print("vcgencmd not available - continuing anyway")
-    except Exception as e:
-        print(f"Warning: Could not check camera status: {e}")
-    
-    # Try to actually test the camera with a quick command
-    if camera_status == "not_detected":
-        print("Attempting to test camera with libcamera-hello...")
-        try:
-            test_cmd = find_libcamera_command("libcamera-hello")
-            if test_cmd:
-                test_result = subprocess.run([test_cmd, "--list-cameras"], capture_output=True, text=True, timeout=3)
-                if test_result.returncode == 0 and test_result.stdout:
-                    print(f"Camera test successful: {test_result.stdout[:100]}")
-                    camera_status = "working"  # Override vcgencmd result if camera actually works
-        except Exception as e:
-            print(f"Camera test failed: {e}")
-    
-    if camera_status == "not_detected":
-        emit('camera_stream_status', {
-            'status': 'warning',
-            'message': 'Camera hardware not detected. Trying anyway - ensure camera is connected and enabled: sudo raspi-config > Interface Options > Camera'
-        })
-        # Don't return - let it try anyway, sometimes vcgencmd is wrong
-    
-    camera_stream_active = True
-    emit('camera_stream_status', {'status': 'started', 'url': '/camera_stream'})
-
-@socketio.on('stop_camera_stream')
-def handle_stop_camera_stream():
-    global camera_stream_active
-    camera_stream_active = False
-    emit('camera_stream_status', {'status': 'stopped'})
-
-@socketio.on('test_camera')
-def handle_test_camera():
-    """Test camera availability and provide diagnostics"""
-    diagnostics = []
-    
-    # Check 1: Is camera test command installed?
-    libcamera_hello = find_libcamera_command("libcamera-hello")
-    if not libcamera_hello:
-            # Check if package is installed
-            try:
-                pkg_check = subprocess.run(["dpkg", "-l", "libcamera-apps"], capture_output=True, text=True, timeout=2)
-                if "libcamera-apps" in pkg_check.stdout:
-                    emit('camera_test', {
-                        'status': 'error', 
-                        'message': 'libcamera-apps installed but commands not found',
-                        'details': 'Package is installed but libcamera-hello/libcamera-still commands missing. Try: sudo apt install --reinstall libcamera-apps',
-                        'diagnostics': ['❌ libcamera-hello not found', '✅ libcamera-apps package is installed']
-                    })
-                else:
-                    emit('camera_test', {
-                        'status': 'error', 
-                        'message': 'libcamera-hello not found',
-                        'details': 'Run: sudo apt install -y libcamera-apps',
-                        'diagnostics': ['❌ libcamera-hello not found', '❌ libcamera-apps package not found']
-                    })
-            except:
-                emit('camera_test', {
-                    'status': 'error', 
-                    'message': 'libcamera-hello not found',
-                    'details': 'Run: sudo apt install -y libcamera-apps',
-                    'diagnostics': ['❌ libcamera-hello not found']
-                })
-            return
-    diagnostics.append(f'✅ libcamera-hello found at: {libcamera_hello}')
-    
-    # Check 2: Is camera hardware enabled?
-    try:
-        vcgencmd_result = subprocess.run(["vcgencmd", "get_camera"], capture_output=True, text=True, timeout=2)
-        if "detected=1" in vcgencmd_result.stdout:
-            diagnostics.append('✅ Camera hardware detected')
-        elif "detected=0" in vcgencmd_result.stdout:
-            diagnostics.append('❌ Camera hardware not detected - check connection')
-        else:
-            diagnostics.append('⚠️ Could not determine camera hardware status')
-    except FileNotFoundError:
-        diagnostics.append('⚠️ vcgencmd not available (may not be on Raspberry Pi)')
-    except Exception as e:
-        diagnostics.append(f'⚠️ Could not check camera hardware: {str(e)}')
-    
-    # Check 3: Can we list cameras?
-    if not libcamera_hello:
-        emit('camera_test', {
-            'status': 'error',
-            'message': 'Camera test command not found',
-            'details': 'libcamera-hello not found',
-            'diagnostics': diagnostics
-        })
-        return
-    
-    try:
-        result = subprocess.run([libcamera_hello, "--list-cameras"], capture_output=True, text=True, timeout=5)
-        if result.returncode == 0:
-            output = result.stdout.strip()
-            if output:
-                diagnostics.append('✅ Camera detected')
-                emit('camera_test', {
-                    'status': 'success', 
-                    'message': 'Camera detected successfully',
-                    'details': output,
-                    'diagnostics': diagnostics
-                })
-            else:
-                diagnostics.append('⚠️ libcamera-hello ran but no camera info')
-                emit('camera_test', {
-                    'status': 'warning',
-                    'message': 'Camera tools work but no camera detected',
-                    'details': 'Make sure camera is connected and enabled',
-                    'diagnostics': diagnostics
-                })
-        else:
-            diagnostics.append('❌ libcamera-hello failed')
-            error_output = result.stderr or result.stdout or 'Unknown error'
-            emit('camera_test', {
-                'status': 'error', 
-                'message': 'Camera detection failed',
-                'details': error_output,
-                'diagnostics': diagnostics
-            })
-    except subprocess.TimeoutExpired:
-        diagnostics.append('❌ Camera test timed out')
-        emit('camera_test', {
-            'status': 'error',
-            'message': 'Camera test timed out - camera may not be responding',
-            'diagnostics': diagnostics
-        })
-    except FileNotFoundError:
-        emit('camera_test', {
-            'status': 'error',
-            'message': 'libcamera-apps not installed',
-            'details': 'Run: sudo apt install -y libcamera-apps',
-            'diagnostics': ['❌ libcamera-hello not found']
-        })
-    except Exception as e:
-        diagnostics.append(f'❌ Error: {str(e)}')
-        emit('camera_test', {
-            'status': 'error',
-            'message': f'Unexpected error: {str(e)}',
-            'diagnostics': diagnostics
-        })
-
 if __name__ == '__main__':
     port = 8080
     print(f"Starting server on http://0.0.0.0:{port}")
     socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
-

@@ -284,23 +284,18 @@
                 </div>
             </div>
 
-            <!-- Camera View -->
+            <!-- Video Recording -->
             <div class="card">
-                <h2>Camera View</h2>
+                <h2>Video Recording</h2>
                 <div style="margin-bottom: 15px;">
                     <div style="background: #000; border-radius: 5px; padding: 10px; min-height: 300px; margin-bottom: 15px; position: relative; overflow: hidden;">
-                        <img id="cameraStream" src="/camera_stream" style="width: 100%; height: 100%; object-fit: contain; display: none;" alt="Camera stream">
-                        <div id="cameraStatus" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #666;">Camera ready - Click 'Start Camera' to view</div>
+                        <video id="videoPreview" style="width: 100%; height: 100%; object-fit: contain; display: none;" controls></video>
+                        <div id="recordingStatus" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #666; text-align: center;">Ready to record</div>
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                        <button class="btn btn-primary" id="startCameraBtn" onclick="startCameraStream()">Start Camera</button>
-                        <button class="btn btn-danger" id="stopCameraBtn" onclick="stopCameraStream()" style="display: none;">Stop Camera</button>
-                        <button class="btn btn-primary" id="testCameraBtn" onclick="testCamera()">Test Camera</button>
-                        <button class="btn btn-primary" id="recordBtn" onclick="startRecording()" disabled>Start Recording</button>
+                        <button class="btn btn-primary" id="recordBtn" onclick="startRecording()">Start Recording</button>
                         <button class="btn btn-danger" id="stopBtn" onclick="stopRecording()" disabled>Stop Recording</button>
-                        <button class="btn btn-primary" id="processBtn" onclick="processVideo()" disabled>Process with MediaPipe</button>
                     </div>
-                    <div id="recordingStatus" style="margin-top: 10px; font-size: 0.9em; color: #666;"></div>
                     <div id="processingStatus" style="margin-top: 10px; font-size: 0.9em; color: #666;"></div>
                     <div id="fileLinks" style="margin-top: 15px;"></div>
                 </div>
@@ -522,106 +517,9 @@
             document.getElementById('deviceListCard').style.display = 'none';
         }
 
-        // Camera recording functions
+        // Video recording functions
         let recordingInProgress = false;
         let currentVideoFile = null;
-        let cameraStreamActive = false;
-
-        function startCameraStream() {
-            if (cameraStreamActive) return;
-            
-            cameraStreamActive = true;
-            document.getElementById('startCameraBtn').style.display = 'none';
-            document.getElementById('stopCameraBtn').style.display = 'inline-block';
-            document.getElementById('cameraStatus').style.display = 'none';
-            document.getElementById('cameraStream').style.display = 'block';
-            document.getElementById('recordBtn').disabled = false;
-            
-            // Start the stream
-            const streamImg = document.getElementById('cameraStream');
-            streamImg.src = '/camera_stream?' + new Date().getTime(); // Force reload
-            
-            socket.emit('start_camera_stream');
-        }
-
-        function stopCameraStream() {
-            if (!cameraStreamActive) return;
-            
-            cameraStreamActive = false;
-            document.getElementById('startCameraBtn').style.display = 'inline-block';
-            document.getElementById('stopCameraBtn').style.display = 'none';
-            document.getElementById('cameraStream').style.display = 'none';
-            document.getElementById('cameraStatus').style.display = 'block';
-            document.getElementById('cameraStatus').textContent = 'Camera stopped';
-            document.getElementById('recordBtn').disabled = true;
-            
-            socket.emit('stop_camera_stream');
-        }
-
-        socket.on('camera_stream_status', (data) => {
-            if (data.status === 'started') {
-                console.log('Camera stream started');
-            } else if (data.status === 'stopped') {
-                console.log('Camera stream stopped');
-            } else if (data.status === 'warning') {
-                console.warn('Camera stream warning:', data.message);
-                document.getElementById('recordingStatus').textContent = 'Warning: ' + data.message;
-                document.getElementById('recordingStatus').style.color = '#666';
-                // Don't block the stream, just show warning
-            } else if (data.status === 'error') {
-                console.error('Camera stream error:', data.message);
-                document.getElementById('cameraStatus').textContent = 'Error: ' + data.message;
-                document.getElementById('cameraStatus').style.display = 'block';
-                document.getElementById('cameraStream').style.display = 'none';
-                document.getElementById('startCameraBtn').style.display = 'inline-block';
-                document.getElementById('stopCameraBtn').style.display = 'none';
-                document.getElementById('recordingStatus').textContent = data.message;
-                document.getElementById('recordingStatus').style.color = '#666';
-                cameraStreamActive = false;
-            }
-        });
-
-        function testCamera() {
-            document.getElementById('cameraStatus').textContent = 'Testing camera...';
-            document.getElementById('recordingStatus').textContent = 'Running camera diagnostics...';
-            document.getElementById('recordingStatus').style.color = '#666';
-            socket.emit('test_camera');
-        }
-
-        socket.on('camera_test', (data) => {
-            let statusText = '';
-            let detailsText = '';
-            
-            if (data.status === 'success') {
-                statusText = '✅ Camera OK';
-                detailsText = data.message;
-                if (data.details) {
-                    detailsText += '\n' + data.details;
-                }
-                document.getElementById('recordingStatus').style.color = '#333';
-            } else if (data.status === 'warning') {
-                statusText = '⚠️ Camera Warning';
-                detailsText = data.message;
-                if (data.details) {
-                    detailsText += '\n' + data.details;
-                }
-                document.getElementById('recordingStatus').style.color = '#666';
-            } else {
-                statusText = '❌ Camera Error';
-                detailsText = data.message;
-                if (data.details) {
-                    detailsText += '\n' + data.details;
-                }
-                document.getElementById('recordingStatus').style.color = '#666';
-            }
-            
-            if (data.diagnostics && data.diagnostics.length > 0) {
-                detailsText += '\n\nDiagnostics:\n' + data.diagnostics.join('\n');
-            }
-            
-            document.getElementById('cameraStatus').textContent = statusText;
-            document.getElementById('recordingStatus').textContent = detailsText;
-        });
 
         function startRecording() {
             if (recordingInProgress) return;
@@ -629,10 +527,9 @@
             recordingInProgress = true;
             document.getElementById('recordBtn').disabled = true;
             document.getElementById('stopBtn').disabled = false;
-            document.getElementById('processBtn').disabled = true;
-            document.getElementById('cameraStatus').textContent = 'Recording...';
-            document.getElementById('recordingStatus').textContent = 'Recording video...';
-                document.getElementById('recordingStatus').style.color = '#666';
+            document.getElementById('recordingStatus').textContent = 'Recording...';
+            document.getElementById('recordingStatus').style.color = '#666';
+            document.getElementById('videoPreview').style.display = 'none';
             
             socket.emit('start_video_recording');
         }
@@ -645,32 +542,22 @@
             socket.emit('stop_video_recording');
         }
 
-        function processVideo() {
-            if (!currentVideoFile) return;
-            
-            document.getElementById('processBtn').disabled = true;
-            document.getElementById('processingStatus').textContent = 'Processing with MediaPipe...';
-                document.getElementById('processingStatus').style.color = '#666';
-            socket.emit('process_video', { video_file: currentVideoFile });
-        }
-
         socket.on('recording_status', (data) => {
             if (data.status === 'recording') {
-                document.getElementById('cameraStatus').textContent = 'Recording...';
+                document.getElementById('recordingStatus').textContent = 'Recording...';
             } else if (data.status === 'stopped') {
                 recordingInProgress = false;
                 document.getElementById('recordBtn').disabled = false;
                 document.getElementById('stopBtn').disabled = true;
-                document.getElementById('cameraStatus').textContent = 'Recording complete';
-                document.getElementById('recordingStatus').textContent = `Video saved: ${data.video_file}`;
+                document.getElementById('recordingStatus').textContent = 'Recording complete. Processing with MediaPipe...';
                 document.getElementById('recordingStatus').style.color = '#333';
                 currentVideoFile = data.video_file;
-                document.getElementById('processBtn').disabled = false;
+                // Hide video preview when recording is done
+                document.getElementById('videoPreview').style.display = 'none';
             } else if (data.status === 'error') {
                 recordingInProgress = false;
                 document.getElementById('recordBtn').disabled = false;
                 document.getElementById('stopBtn').disabled = true;
-                document.getElementById('cameraStatus').textContent = 'Error';
                 document.getElementById('recordingStatus').textContent = `Error: ${data.message}`;
                 document.getElementById('recordingStatus').style.color = '#666';
             }
@@ -678,9 +565,9 @@
 
         socket.on('processing_status', (data) => {
             if (data.status === 'complete') {
-                document.getElementById('processingStatus').textContent = 'Processing complete!';
+                document.getElementById('processingStatus').textContent = data.message || 'Processing complete!';
                 document.getElementById('processingStatus').style.color = '#333';
-                document.getElementById('processBtn').disabled = false;
+                document.getElementById('recordingStatus').textContent = 'Ready to record';
                 
                 // Show download links
                 const fileLinks = document.getElementById('fileLinks');
@@ -691,15 +578,15 @@
                         <a href="/download/${data.results_file}" download style="color: #333; text-decoration: underline;">Download MediaPipe Results (JSON)</a>
                     </div>
                     <div style="margin-top: 5px; font-size: 0.85em; color: #666;">
-                        Files saved on Pi: ${data.video_file} and ${data.results_file}
+                        Files saved: ${data.video_file} and ${data.results_file}
                     </div>
                 `;
             } else if (data.status === 'error') {
                 document.getElementById('processingStatus').textContent = `Error: ${data.message}`;
                 document.getElementById('processingStatus').style.color = '#666';
-                document.getElementById('processBtn').disabled = false;
             } else if (data.status === 'processing') {
-                document.getElementById('processingStatus').textContent = data.message || 'Processing...';
+                document.getElementById('processingStatus').textContent = data.message || 'Processing with MediaPipe...';
+                document.getElementById('processingStatus').style.color = '#666';
             }
         });
 
