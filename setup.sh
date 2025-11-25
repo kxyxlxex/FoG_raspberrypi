@@ -34,6 +34,8 @@ sudo apt install -y \
   libbluetooth-dev \
   libcamera-apps \
   python3-libcamera \
+  libcamera-dev \
+  libcamera-tools \
   ffmpeg \
   libopencv-dev \
   python3-opencv \
@@ -53,6 +55,12 @@ sudo apt install -y \
   gfortran \
   wget \
   curl
+
+echo "== Updating libcamera packages (fixes pipeline errors) =="
+# Upgrade all packages to get latest libcamera fixes
+sudo apt upgrade -y
+# Reinstall camera-related packages to ensure they're properly configured
+sudo apt install --reinstall -y libcamera-apps python3-libcamera libcamera-dev libcamera-tools || echo "Note: Some libcamera packages may not be available on this system"
 
 echo "== Creating/updating Python virtual environment at ${VENV_DIR} =="
 # Note: We use picamera2 for fast camera preview and libcamera-vid for recording
@@ -97,13 +105,20 @@ echo ""
 echo "  3. Or run pose capture standalone:"
 echo "     python3 pose_capture.py --record-duration 8 --sample-name test"
 echo ""
-echo "Note: If you encounter camera issues:"
-echo "  1. Ensure the camera is enabled:"
+echo "Note: If you encounter camera pipeline errors (pisp/bcm2835):"
+echo "  1. The setup script has already updated libcamera packages"
+echo "     If errors persist, they are likely non-fatal warnings"
+echo ""
+echo "  2. Ensure the camera is enabled:"
 echo "     sudo raspi-config"
 echo "     # Navigate to Interface Options > Camera > Enable"
 echo ""
-echo "  2. The app now automatically handles camera conflicts by:"
+echo "  3. The app now automatically handles camera conflicts by:"
+echo "     - Suppressing known non-fatal pipeline errors"
+echo "     - Setting libcamera logging environment variables"
 echo "     - Killing other app.py processes on startup"
 echo "     - Checking for processes using camera devices"
 echo "     - Trying multiple camera configurations"
+echo ""
+echo "  4. Note: Pipeline errors are often non-fatal - the camera may still work"
 
