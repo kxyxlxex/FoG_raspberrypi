@@ -56,7 +56,8 @@ sudo apt install -y \
 
 echo "== Creating/updating Python virtual environment at ${VENV_DIR} =="
 # Note: We use picamera2 for fast camera preview and libcamera-vid for recording
-python3 -m venv "${VENV_DIR}"
+# Use --system-site-packages to access system-installed libcamera module
+python3 -m venv --system-site-packages "${VENV_DIR}"
 # shellcheck disable=SC1090
 source "${VENV_DIR}/bin/activate"
 
