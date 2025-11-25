@@ -311,8 +311,8 @@ def handle_connect_to_address(data):
 @socketio.on('disconnect_device')
 def handle_disconnect_device():
     global device
-        if device:
-            device.closeDevice()
+    if device:
+        device.closeDevice()
         device = None
     emit('connection_status', {'status': 'disconnected', 'message': 'Device disconnected'})
 
@@ -322,9 +322,9 @@ def handle_start_recording():
     global recording_active, recording_file, camera
     
     if recording_active:
-            emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
-            return
-        
+        emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
+        return
+    
     try:
         # Stop preview to free camera
         recording_active = True
@@ -376,7 +376,7 @@ def handle_stop_recording():
         recording_active = False
         
         video_path = CAPTURE_DIR / recording_file
-            if video_path.exists() and video_path.stat().st_size > 0:
+        if video_path.exists() and video_path.stat().st_size > 0:
             emit('recording_status', {'status': 'stopped', 'video_file': recording_file})
             # Automatically process with MediaPipe
             process_video_automatically(recording_file)
@@ -415,6 +415,6 @@ if __name__ == '__main__':
     port = 8080
     print(f"Starting server on http://0.0.0.0:{port}")
     try:
-    socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
+        socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
     finally:
         cleanup()
