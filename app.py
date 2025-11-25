@@ -352,16 +352,76 @@ def handle_stop_camera_stream():
 
 @socketio.on('test_camera')
 def handle_test_camera():
+    """Test camera availability and provide diagnostics"""
+    diagnostics = []
+    
+    # Check 1: Is libcamera-hello installed?
+    try:
+        which_result = subprocess.run(["which", "libcamera-hello"], capture_output=True, text=True)
+        if which_result.returncode != 0:
+            emit('camera_test', {
+                'status': 'error', 
+                'message': 'libcamera-apps not installed',
+                'details': 'Run: sudo apt install -y libcamera-apps',
+                'diagnostics': ['❌ libcamera-hello not found in PATH']
+            })
+            return
+        diagnostics.append('✅ libcamera-hello found')
+    except Exception as e:
+        emit('camera_test', {'status': 'error', 'message': f'Error checking libcamera: {str(e)}'})
+        return
+    
+    # Check 2: Can we list cameras?
     try:
         result = subprocess.run(["libcamera-hello", "--list-cameras"], capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
-            emit('camera_test', {'status': 'success', 'message': 'Camera detected', 'details': result.stdout})
+            output = result.stdout.strip()
+            if output:
+                diagnostics.append('✅ Camera detected')
+                emit('camera_test', {
+                    'status': 'success', 
+                    'message': 'Camera detected successfully',
+                    'details': output,
+                    'diagnostics': diagnostics
+                })
+            else:
+                diagnostics.append('⚠️ libcamera-hello ran but no camera info')
+                emit('camera_test', {
+                    'status': 'warning',
+                    'message': 'Camera tools work but no camera detected',
+                    'details': 'Make sure camera is connected and enabled',
+                    'diagnostics': diagnostics
+                })
         else:
-            emit('camera_test', {'status': 'error', 'message': 'Camera not detected', 'details': result.stderr or result.stdout})
+            diagnostics.append('❌ libcamera-hello failed')
+            error_output = result.stderr or result.stdout or 'Unknown error'
+            emit('camera_test', {
+                'status': 'error', 
+                'message': 'Camera detection failed',
+                'details': error_output,
+                'diagnostics': diagnostics
+            })
+    except subprocess.TimeoutExpired:
+        diagnostics.append('❌ Camera test timed out')
+        emit('camera_test', {
+            'status': 'error',
+            'message': 'Camera test timed out - camera may not be responding',
+            'diagnostics': diagnostics
+        })
     except FileNotFoundError:
-        emit('camera_test', {'status': 'error', 'message': 'libcamera-apps not installed. Run: sudo apt install -y libcamera-apps'})
+        emit('camera_test', {
+            'status': 'error',
+            'message': 'libcamera-apps not installed',
+            'details': 'Run: sudo apt install -y libcamera-apps',
+            'diagnostics': ['❌ libcamera-hello not found']
+        })
     except Exception as e:
-        emit('camera_test', {'status': 'error', 'message': str(e)})
+        diagnostics.append(f'❌ Error: {str(e)}')
+        emit('camera_test', {
+            'status': 'error',
+            'message': f'Unexpected error: {str(e)}',
+            'diagnostics': diagnostics
+        })
 
 if __name__ == '__main__':
     port = 8080

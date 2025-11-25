@@ -584,15 +584,38 @@
         }
 
         socket.on('camera_test', (data) => {
+            let statusText = '';
+            let detailsText = '';
+            
             if (data.status === 'success') {
-                document.getElementById('cameraStatus').textContent = 'Camera OK';
-                document.getElementById('recordingStatus').textContent = data.message + (data.details ? ': ' + data.details : '');
+                statusText = '✅ Camera OK';
+                detailsText = data.message;
+                if (data.details) {
+                    detailsText += '\n' + data.details;
+                }
                 document.getElementById('recordingStatus').style.color = '#333';
+            } else if (data.status === 'warning') {
+                statusText = '⚠️ Camera Warning';
+                detailsText = data.message;
+                if (data.details) {
+                    detailsText += '\n' + data.details;
+                }
+                document.getElementById('recordingStatus').style.color = '#666';
             } else {
-                document.getElementById('cameraStatus').textContent = 'Camera Error';
-                document.getElementById('recordingStatus').textContent = data.message + (data.details ? ': ' + data.details : '');
+                statusText = '❌ Camera Error';
+                detailsText = data.message;
+                if (data.details) {
+                    detailsText += '\n' + data.details;
+                }
                 document.getElementById('recordingStatus').style.color = '#666';
             }
+            
+            if (data.diagnostics && data.diagnostics.length > 0) {
+                detailsText += '\n\nDiagnostics:\n' + data.diagnostics.join('\n');
+            }
+            
+            document.getElementById('cameraStatus').textContent = statusText;
+            document.getElementById('recordingStatus').textContent = detailsText;
         });
 
         function startRecording() {
