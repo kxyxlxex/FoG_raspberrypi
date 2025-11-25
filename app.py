@@ -358,7 +358,7 @@ def handle_stop_video_recording():
 
 @app.route('/camera_preview')
 def camera_preview():
-    """Lightweight camera preview stream"""
+    """Optimized camera preview stream - faster capture settings"""
     libcamera_still = find_libcamera_command("libcamera-still")
     if not libcamera_still:
         return "Camera not available", 503
@@ -372,16 +372,22 @@ def camera_preview():
                 continue
                 
             try:
-                cmd = [libcamera_still, "--width", "640", "--height", "480", 
-                       "--timeout", "1", "--nopreview", "--output", "-"]
-                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+                # Optimized settings for faster preview:
+                # - Lower resolution (480x360 instead of 640x480) = faster processing
+                # - Shorter timeout (100ms instead of 1000ms) = faster capture
+                # - --immediate flag = no preview delay
+                # - Lower quality = faster encoding
+                cmd = [libcamera_still, "--width", "480", "--height", "360", 
+                       "--timeout", "100", "--nopreview", "--immediate", 
+                       "--quality", "85", "--output", "-"]
+                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=0.3)
                 if result.returncode == 0 and result.stdout:
                     yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + result.stdout + b'\r\n')
-                    time.sleep(0.033)  # ~30 fps
+                    time.sleep(0.066)  # ~15 fps for preview (reduced from 30fps to reduce lag)
                 else:
-                    time.sleep(0.1)
+                    time.sleep(0.05)
             except (subprocess.TimeoutExpired, Exception):
-                time.sleep(0.1)
+                time.sleep(0.05)
     
     return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
