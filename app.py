@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-from flask import Flask, render_template, send_file
+from flask import Flask, render_template, send_file, Response
 from flask_socketio import SocketIO, emit
 import asyncio
 import threading
@@ -23,6 +23,7 @@ loop = None
 # Video recording state
 recording_process = None
 current_video_file = None
+preview_process = None
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -275,11 +276,13 @@ def handle_start_video_recording():
             emit('recording_status', {'status': 'error', 'message': 'Video recording command not found. Run: sudo apt install -y libcamera-apps'})
             return
         
+        # Optimize recording: use lower latency settings and suppress vcgencmd errors
         cmd = [libcamera_vid, "-t", "10000", "--width", "1280", "--height", "720", 
-               "--framerate", "30", "--codec", "h264", "-o", str(video_path)]
+               "--framerate", "30", "--codec", "h264", "--inline", "-o", str(video_path)]
         
         print(f"Starting video recording: {' '.join(cmd)}")
-        recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        # Suppress stderr to hide vcgencmd errors and other noise
+        recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         time.sleep(0.5)
         
         if recording_process.poll() is not None:
@@ -322,6 +325,29 @@ def handle_stop_video_recording():
         emit('recording_status', {'status': 'error', 'message': str(e)})
     finally:
         recording_process = None
+
+@app.route('/camera_preview')
+def camera_preview():
+    """Lightweight camera preview stream"""
+    libcamera_still = find_libcamera_command("libcamera-still")
+    if not libcamera_still:
+        return "Camera not available", 503
+    
+    def generate():
+        while True:
+            try:
+                cmd = [libcamera_still, "--width", "640", "--height", "480", 
+                       "--timeout", "1", "--nopreview", "--output", "-"]
+                result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2)
+                if result.returncode == 0 and result.stdout:
+                    yield (b'--frame\r\nContent-Type: image/jpeg\r\n\r\n' + result.stdout + b'\r\n')
+                    time.sleep(0.033)  # ~30 fps
+                else:
+                    time.sleep(0.1)
+            except (subprocess.TimeoutExpired, Exception):
+                time.sleep(0.1)
+    
+    return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 @app.route('/download/<filename>')
 def download_file(filename):

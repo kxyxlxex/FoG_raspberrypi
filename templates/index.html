@@ -289,8 +289,9 @@
                 <h2>Video Recording</h2>
                 <div style="margin-bottom: 15px;">
                     <div style="background: #000; border-radius: 5px; padding: 10px; min-height: 300px; margin-bottom: 15px; position: relative; overflow: hidden;">
-                        <video id="videoPreview" style="width: 100%; height: 100%; object-fit: contain; display: none;" controls></video>
-                        <div id="recordingStatus" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #666; text-align: center;">Ready to record</div>
+                        <img id="cameraPreview" src="/camera_preview" style="width: 100%; height: 100%; object-fit: contain; display: block;" alt="Camera preview">
+                        <video id="videoPreview" style="width: 100%; height: 100%; object-fit: contain; display: none; position: absolute; top: 0; left: 0;" controls></video>
+                        <div id="recordingStatus" style="position: absolute; top: 10px; left: 10px; color: #fff; background: rgba(0,0,0,0.7); padding: 5px 10px; border-radius: 5px; display: none;">Ready to record</div>
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                         <button class="btn btn-primary" id="recordBtn" onclick="startRecording()">Start Recording</button>
@@ -528,7 +529,8 @@
             document.getElementById('recordBtn').disabled = true;
             document.getElementById('stopBtn').disabled = false;
             document.getElementById('recordingStatus').textContent = 'Recording...';
-            document.getElementById('recordingStatus').style.color = '#666';
+            document.getElementById('recordingStatus').style.display = 'block';
+            document.getElementById('cameraPreview').style.display = 'block';
             document.getElementById('videoPreview').style.display = 'none';
             
             socket.emit('start_video_recording');
@@ -545,21 +547,23 @@
         socket.on('recording_status', (data) => {
             if (data.status === 'recording') {
                 document.getElementById('recordingStatus').textContent = 'Recording...';
+                document.getElementById('recordingStatus').style.display = 'block';
             } else if (data.status === 'stopped') {
                 recordingInProgress = false;
                 document.getElementById('recordBtn').disabled = false;
                 document.getElementById('stopBtn').disabled = true;
-                document.getElementById('recordingStatus').textContent = 'Recording complete. Processing with MediaPipe...';
-                document.getElementById('recordingStatus').style.color = '#333';
+                document.getElementById('recordingStatus').textContent = 'Processing with MediaPipe...';
+                document.getElementById('recordingStatus').style.display = 'block';
                 currentVideoFile = data.video_file;
-                // Hide video preview when recording is done
+                // Keep camera preview visible during processing
+                document.getElementById('cameraPreview').style.display = 'block';
                 document.getElementById('videoPreview').style.display = 'none';
             } else if (data.status === 'error') {
                 recordingInProgress = false;
                 document.getElementById('recordBtn').disabled = false;
                 document.getElementById('stopBtn').disabled = true;
                 document.getElementById('recordingStatus').textContent = `Error: ${data.message}`;
-                document.getElementById('recordingStatus').style.color = '#666';
+                document.getElementById('recordingStatus').style.display = 'block';
             }
         });
 
@@ -568,6 +572,7 @@
                 document.getElementById('processingStatus').textContent = data.message || 'Processing complete!';
                 document.getElementById('processingStatus').style.color = '#333';
                 document.getElementById('recordingStatus').textContent = 'Ready to record';
+                document.getElementById('recordingStatus').style.display = 'none';
                 
                 // Show download links
                 const fileLinks = document.getElementById('fileLinks');
