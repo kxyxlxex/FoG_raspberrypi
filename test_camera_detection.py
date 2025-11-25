@@ -76,17 +76,17 @@ if __name__ == "__main__":
     # Test libcamera-still
     result1 = find_libcamera_command("libcamera-still")
     
-    # Test rpicam-still
-    result2 = find_libcamera_command("rpicam-still")
-    
     # Test libcamera-hello
-    result3 = find_libcamera_command("libcamera-hello")
+    result2 = find_libcamera_command("libcamera-hello")
+    
+    # Test libcamera-vid
+    result3 = find_libcamera_command("libcamera-vid")
     
     print("\n" + "=" * 60)
     print("Summary:")
     print(f"  libcamera-still: {'✅ Found' if result1 else '❌ Not found'}")
-    print(f"  rpicam-still:    {'✅ Found' if result2 else '❌ Not found'}")
-    print(f"  libcamera-hello: {'✅ Found' if result3 else '❌ Not found'}")
+    print(f"  libcamera-hello: {'✅ Found' if result2 else '❌ Not found'}")
+    print(f"  libcamera-vid:   {'✅ Found' if result3 else '❌ Not found'}")
     print("=" * 60)
     
     # Check package status

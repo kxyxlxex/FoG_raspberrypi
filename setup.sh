@@ -54,7 +54,7 @@ sudo apt install -y \
   curl
 
 echo "== Creating/updating Python virtual environment at ${VENV_DIR} =="
-# Note: We use command-line tools (rpicam-still, rpicam-vid) via subprocess,
+# Note: We use command-line tools (libcamera-still, libcamera-vid) via subprocess,
 # not Python libcamera bindings, so --system-site-packages is not needed.
 # If you want to use system Python packages (like python3-opencv), uncomment:
 # python3 -m venv --system-site-packages "${VENV_DIR}"

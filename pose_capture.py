@@ -73,12 +73,12 @@ def record_video(
     height: int,
     framerate: int,
 ) -> None:
-    """Record video using rpicam-vid or libcamera-vid."""
+    """Record video using libcamera-vid."""
     print(f"Recording {duration_s}s of video to {output_path} ...")
     
-    # Try rpicam-vid first (newer systems), then libcamera-vid (older systems)
+    # Use libcamera-vid
     import shutil
-    camera_vid = shutil.which("rpicam-vid") or shutil.which("libcamera-vid")
+    camera_vid = shutil.which("libcamera-vid")
     if not camera_vid:
         raise RuntimeError(
             "Video recording command not found. Install libcamera-apps via "

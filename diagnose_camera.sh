@@ -16,11 +16,11 @@ else
     echo "  ❌ libcamera-still not in PATH"
 fi
 
-echo "3. Checking for rpicam-still command (alternative name)..."
-if command -v rpicam-still &> /dev/null; then
-    echo "  ✅ rpicam-still found at: $(which rpicam-still)"
+echo "3. Checking for libcamera-vid command..."
+if command -v libcamera-vid &> /dev/null; then
+    echo "  ✅ libcamera-vid found at: $(which libcamera-vid)"
 else
-    echo "  ❌ rpicam-still not in PATH"
+    echo "  ❌ libcamera-vid not in PATH"
 fi
 
 echo "4. Checking common installation paths..."
@@ -41,10 +41,8 @@ echo ""
 echo "6. Testing libcamera-still directly..."
 if libcamera-still --help &> /dev/null; then
     echo "  ✅ libcamera-still works!"
-elif rpicam-still --help &> /dev/null; then
-    echo "  ✅ rpicam-still works (use this instead)"
 else
-    echo "  ❌ Neither command works"
+    echo "  ❌ libcamera-still does not work"
 fi
 
 echo ""
