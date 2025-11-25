@@ -305,7 +305,7 @@ def handle_disconnect_device():
                 # Get all tasks from the loop
                 tasks = asyncio.all_tasks(loop)
                 for task in tasks:
-                task.cancel()
+                    task.cancel()
                 print(f"Cancelled {len(tasks)} tasks")
             except Exception as e:
                 print(f"Error cancelling tasks: {e}")
