@@ -33,6 +33,7 @@ sudo apt install -y \
   bluez \
   libbluetooth-dev \
   libcamera-apps \
+  python3-libcamera \
   ffmpeg \
   libopencv-dev \
   python3-opencv \
