@@ -24,6 +24,7 @@ loop = None
 recording_process = None
 current_video_file = None
 camera_stream_process = None
+camera_stream_active = False
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -209,12 +210,19 @@ def handle_disconnect_device():
 
 @socketio.on('start_video_recording')
 def handle_start_video_recording():
-    global recording_process, current_video_file
+    global recording_process, current_video_file, camera_stream_active
     
     try:
         if recording_process and recording_process.poll() is None:
             emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
             return
+        
+        # Stop camera stream if active (camera can only be used by one process at a time)
+        if camera_stream_active:
+            print("Stopping camera stream before recording...")
+            camera_stream_active = False
+            # Give the camera a moment to release
+            time.sleep(1)
         
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         current_video_file = f"capture_{timestamp}.mp4"
@@ -229,12 +237,20 @@ def handle_start_video_recording():
         cmd = [libcamera_vid, "-t", "10000", "--width", "1280", "--height", "720", 
                "--framerate", "30", "--codec", "h264", "-o", str(video_path)]
         
+        print(f"Starting video recording: {' '.join(cmd)}")
         recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(0.5)
         
         if recording_process.poll() is not None:
             stdout, stderr = recording_process.communicate()
-            emit('recording_status', {'status': 'error', 'message': stderr or stdout or 'Recording failed'})
+            error_msg = stderr or stdout or 'Recording failed'
+            
+            # Check for common camera busy errors
+            if "Device or resource busy" in error_msg or "Pipeline handler in use" in error_msg:
+                error_msg = "Camera is busy. Please stop the camera stream first, wait a moment, then try recording again."
+            
+            print(f"Recording failed: {error_msg}")
+            emit('recording_status', {'status': 'error', 'message': error_msg})
             recording_process = None
             return
         
@@ -375,8 +391,10 @@ def camera_stream():
     print(f"Using camera command: {libcamera_still}")
     
     def generate():
+        global camera_stream_active
         print("Starting camera stream generation...")
-        while True:
+        camera_stream_active = True
+        while camera_stream_active:
             try:
                 cmd = [libcamera_still, "--width", "640", "--height", "480", 
                        "--timeout", "1", "--nopreview", "--output", "-"]
@@ -395,11 +413,29 @@ def camera_stream():
                 time.sleep(0.1)
             except Exception as e:
                 print(f"Camera stream error: {e}")
+                if "Device or resource busy" in str(e) or "Pipeline handler in use" in str(e):
+                    print("Camera is busy, stopping stream...")
+                    camera_stream_active = False
+                    break
                 time.sleep(0.1)
+        print("Camera stream generation stopped")
     return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
 
 @socketio.on('start_camera_stream')
 def handle_start_camera_stream():
+    global camera_stream_active, recording_process
+    
+    # Stop recording if in progress (camera can only be used by one process at a time)
+    if recording_process and recording_process.poll() is None:
+        print("Stopping video recording before starting camera stream...")
+        recording_process.terminate()
+        try:
+            recording_process.communicate(timeout=2)
+        except:
+            recording_process.kill()
+        recording_process = None
+        time.sleep(1)  # Give camera time to release
+    
     # Check if camera command is available
     libcamera_still = find_libcamera_command("libcamera-still")
     if not libcamera_still:
@@ -460,10 +496,13 @@ def handle_start_camera_stream():
         })
         # Don't return - let it try anyway, sometimes vcgencmd is wrong
     
+    camera_stream_active = True
     emit('camera_stream_status', {'status': 'started', 'url': '/camera_stream'})
 
 @socketio.on('stop_camera_stream')
 def handle_stop_camera_stream():
+    global camera_stream_active
+    camera_stream_active = False
     emit('camera_stream_status', {'status': 'stopped'})
 
 @socketio.on('test_camera')
