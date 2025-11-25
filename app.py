@@ -70,16 +70,12 @@ loop = None
 
 def device_callback(device_model):
     """Callback when IMU data is received"""
-    data = {
+    socketio.emit('imu_data', {
         'timestamp': time.time(),
         'AsX': device_model.get('AsX') or 0.0,
         'AsY': device_model.get('AsY') or 0.0,
         'AsZ': device_model.get('AsZ') or 0.0,
-    }
-    try:
-        socketio.emit('imu_data', data, namespace='/')
-    except Exception as e:
-        print(f"Error emitting IMU data: {e}")
+    })
 
 def close_camera():
     """Safely close camera"""
@@ -132,7 +128,6 @@ def init_camera():
     except:
         pass
     
-    # Suppress stderr during camera initialization to filter pipeline errors
     _original_stderr = sys.stderr
     try:
         print("Initializing camera...")
@@ -140,33 +135,16 @@ def init_camera():
         
         # Try configurations in order - start with simpler ones
         configs = [
-            # Try simplest configuration first (no format specified)
-            lambda: camera.create_video_configuration(
-                main={"size": (640, 480)},
-                controls={"FrameRate": 30}
-            ),
-            # Try with XRGB8888 format
-            lambda: camera.create_video_configuration(
-                main={"size": (640, 480), "format": "XRGB8888"},
-                controls={"FrameRate": 30}
-            ),
-            # Try with RGB888 format
-            lambda: camera.create_video_configuration(
-                main={"size": (640, 480), "format": "RGB888"},
-                controls={"FrameRate": 30}
-            ),
-            # Try default configuration
+            lambda: camera.create_video_configuration(main={"size": (640, 480)}, controls={"FrameRate": 30}),
+            lambda: camera.create_video_configuration(main={"size": (640, 480), "format": "XRGB8888"}, controls={"FrameRate": 30}),
+            lambda: camera.create_video_configuration(main={"size": (640, 480), "format": "RGB888"}, controls={"FrameRate": 30}),
             lambda: camera.create_video_configuration(),
-            # Try lower resolution as fallback
-            lambda: camera.create_video_configuration(
-                main={"size": (320, 240)},
-                controls={"FrameRate": 30}
-            ),
+            lambda: camera.create_video_configuration(main={"size": (320, 240)}, controls={"FrameRate": 30}),
         ]
         
         for i, config_func in enumerate(configs):
             try:
-                # Suppress stderr for pipeline errors during configuration
+                # Suppress stderr to filter non-fatal pipeline errors
                 _stderr_buffer = StringIO()
                 sys.stderr = _stderr_buffer
                 
@@ -174,28 +152,13 @@ def init_camera():
                 camera.configure(video_config)
                 camera.start()
                 
-                # Restore stderr
                 sys.stderr = _original_stderr
                 
-                # Check if there were non-fatal pipeline errors
+                # Filter out known non-fatal pipeline errors
                 stderr_content = _stderr_buffer.getvalue()
-                if stderr_content:
-                    # Filter out known non-fatal pipeline errors
-                    filtered_errors = []
-                    for line in stderr_content.split('\n'):
-                        if line and not any(err in line for err in [
-                            'Unexpected target reported',
-                            'Unable to load pipeline configuration',
-                            'Failed to register camera',
-                            'pisp.cpp',
-                            'pipeline_base.cpp'
-                        ]):
-                            filtered_errors.append(line)
-                    
-                    if filtered_errors:
-                        print("Camera warnings (non-fatal):")
-                        for err in filtered_errors:
-                            print(f"  {err}")
+                pipeline_errors = ['Unexpected target reported', 'Unable to load pipeline', 'Failed to register camera', 'pisp.cpp', 'pipeline_base.cpp']
+                if stderr_content and not any(err in stderr_content for err in pipeline_errors):
+                    print(f"Camera warnings: {stderr_content.strip()}")
                 
                 print(f"Camera initialized successfully with config {i+1}")
                 return
@@ -203,14 +166,10 @@ def init_camera():
             except Exception as e:
                 sys.stderr = _original_stderr
                 error_msg = str(e)
-                # Check if it's a pipeline error that might be non-fatal
-                if any(err in error_msg for err in ['pisp', 'pipeline', 'bcm2835', 'imx708']):
-                    print(f"Config {i+1} failed with pipeline error (trying next): {error_msg}")
-                else:
-                    print(f"Config {i+1} failed: {error_msg}")
-                continue  # Try next config
+                is_pipeline_error = any(err in error_msg for err in ['pisp', 'pipeline', 'bcm2835', 'imx708'])
+                print(f"Config {i+1} failed: {error_msg}" if not is_pipeline_error else f"Config {i+1} failed with pipeline error (trying next)")
+                continue
         
-        # All configs failed
         print("All camera configurations failed")
         close_camera()
         camera = None
@@ -219,7 +178,6 @@ def init_camera():
         sys.stderr = _original_stderr
         error_msg = str(e)
         print(f"Camera initialization error: {error_msg}")
-        # Only print full traceback if it's not a known pipeline error
         if not any(err in error_msg for err in ['pisp', 'pipeline', 'bcm2835', 'imx708']):
             import traceback
             traceback.print_exc()
@@ -237,18 +195,15 @@ def generate_frames():
             
         with camera_lock:
             frame = None
-            
             if camera:
                 try:
                     frame = camera.capture_array()
                     if frame.shape[2] == 4:  # XRGB8888 format
                         frame = frame[:, :, :3]
-                    elif len(frame.shape) != 3 or frame.shape[2] != 3:
-                        if len(frame.shape) == 2:
-                            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
+                    elif len(frame.shape) == 2:
+                        frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2RGB)
                 except Exception as e:
                     print(f"Error capturing frame: {e}")
-                    frame = None
             
             if frame is None:
                 frame = np.zeros((480, 640, 3), dtype=np.uint8)
@@ -257,7 +212,6 @@ def generate_frames():
             else:
                 frame = cv2.flip(frame, 1)  # Mirror effect
                 results = pose.process(frame)
-                
                 if results.pose_landmarks:
                     mp_drawing.draw_landmarks(
                         frame, results.pose_landmarks, mp_pose.POSE_CONNECTIONS,
@@ -272,46 +226,41 @@ def generate_frames():
         
         time.sleep(0.033)
 
-async def scan_devices():
-    """Scan for BLE devices"""
+async def find_device(device_address=None):
+    """Find BLE device by address or scan for WiT IMU devices"""
     try:
-        devices = await bleak.BleakScanner.discover(timeout=15.0)
-        device_list = [{'name': d.name or 'Unknown', 'address': d.address} for d in devices]
+        timeout = 5.0 if device_address else 15.0
+        devices = await bleak.BleakScanner.discover(timeout=timeout)
         
-        target_device = None
-        for d in devices:
-            name_upper = (d.name or "").upper()
-            if any(keyword in name_upper for keyword in ["WT", "BWT901", "WIT", "WITMOTION"]):
-                target_device = d
-                break
-        
-        return device_list, target_device
-    except Exception as e:
-        print(f"Scan error: {e}")
-        return [], None
-    
-async def connect_to_device(device_address=None):
-    """Connect to IMU device"""
-    global device, loop
-    
-    try:
         if device_address:
-            devices = await bleak.BleakScanner.discover(timeout=5.0)
-            target_device = None
+            # Find by address
             for d in devices:
                 if d.address.upper() == device_address.upper():
-                    target_device = d
-                    break
-            if target_device is None:
-                return
+                    return d
         else:
-            _, target_device = await scan_devices()
-            if target_device is None:
-                return
+            # Find by name keywords
+            for d in devices:
+                name_upper = (d.name or "").upper()
+                if any(kw in name_upper for kw in ["WT", "BWT901", "WIT", "WITMOTION"]):
+                    return d
+        return None
+    except Exception as e:
+        print(f"Device scan error: {e}")
+        return None
+
+async def connect_to_device(device_address=None):
+    """Connect to IMU device"""
+    global device
+    
+    try:
+        target_device = await find_device(device_address)
+        if target_device is None:
+            socketio.emit('connection_status', {'status': 'error', 'message': 'Device not found'})
+            return
         
         def connection_callback(connected, message):
             status = 'connected' if connected else 'error'
-            emit_socketio('connection_status', {'status': status, 'message': message})
+            socketio.emit('connection_status', {'status': status, 'message': message})
         
         device = DeviceModel(
             deviceName=target_device.name or "WiT IMU",
@@ -323,14 +272,15 @@ async def connect_to_device(device_address=None):
         await device.openDevice()
     except Exception as e:
         print(f"Connection error: {e}")
+        socketio.emit('connection_status', {'status': 'error', 'message': str(e)})
         device = None
 
 def run_async_loop(device_address=None):
     """Run asyncio event loop in separate thread"""
     global loop
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
     try:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
         loop.run_until_complete(connect_to_device(device_address))
     except Exception as e:
         print(f"Async loop error: {e}")
@@ -339,35 +289,28 @@ def run_async_loop(device_address=None):
             loop.close()
         loop = None
 
-def emit_socketio(event, data):
-    """Emit socketio event"""
-    try:
-        socketio.emit(event, data, namespace='/')
-    except Exception as e:
-        print(f"Error emitting {event}: {e}")
-
 def process_video_automatically(video_file):
     """Automatically process video with MediaPipe after recording"""
     def process_in_background():
         try:
             video_path = CAPTURE_DIR / video_file
             if not video_path.exists():
-                emit_socketio('processing_status', {'status': 'error', 'message': f'Video file not found: {video_file}'})
+                socketio.emit('processing_status', {'status': 'error', 'message': f'Video file not found: {video_file}'})
                 return
             
             results_file = video_file.replace('.mp4', '_pose.json')
             results_path = CAPTURE_DIR / results_file
             
-            emit_socketio('processing_status', {'status': 'processing', 'message': 'Processing video with MediaPipe...'})
+            socketio.emit('processing_status', {'status': 'processing', 'message': 'Processing video with MediaPipe...'})
             run_pose_landmarker(video_path=video_path, results_path=results_path, model_path=DEFAULT_MODEL_PATH, max_frames=None)
-            emit_socketio('processing_status', {
+            socketio.emit('processing_status', {
                 'status': 'complete', 
                 'video_file': video_file, 
                 'results_file': results_file,
                 'message': f'Processing complete! Results saved to {results_file}'
             })
         except Exception as e:
-            emit_socketio('processing_status', {'status': 'error', 'message': str(e)})
+            socketio.emit('processing_status', {'status': 'error', 'message': str(e)})
     
     threading.Thread(target=process_in_background, daemon=True).start()
 
@@ -488,13 +431,10 @@ def handle_stop_recording():
 
 @app.route('/download/<filename>')
 def download_file(filename):
-    try:
-        file_path = CAPTURE_DIR / filename
-        if file_path.exists():
-            return send_file(str(file_path), as_attachment=True)
-        return f"File not found: {filename}", 404
-    except Exception as e:
-        return f"Error: {str(e)}", 500
+    file_path = CAPTURE_DIR / filename
+    if file_path.exists():
+        return send_file(str(file_path), as_attachment=True)
+    return f"File not found: {filename}", 404
 
 def cleanup():
     """Cleanup resources"""
@@ -504,7 +444,6 @@ def cleanup():
             device.closeDevice()
         except:
             pass
-    # Clean up async loop if running
     global loop
     if loop and not loop.is_closed():
         try:
