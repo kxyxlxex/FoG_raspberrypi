@@ -44,6 +44,7 @@ camera = None
 camera_lock = threading.Lock()
 recording_active = False
 recording_file = None
+recording_process = None
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -318,46 +319,43 @@ def handle_disconnect_device():
 
 @socketio.on('start_recording')
 def handle_start_recording():
-    """Start video recording - stops preview and records"""
-    global recording_active, recording_file, camera
+    """Start video recording using Picamera2"""
+    global recording_active, recording_file, camera, recording_process
     
     if recording_active:
         emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
         return
     
+    if camera is None:
+        emit('recording_status', {'status': 'error', 'message': 'Camera not initialized'})
+        return
+    
     try:
-        # Stop preview to free camera
         recording_active = True
-        time.sleep(0.5)
         
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         recording_file = f"capture_{timestamp}.mp4"
         video_path = CAPTURE_DIR / recording_file
         
-        # Use libcamera-vid for recording
-        libcamera_vid = subprocess.run(["which", "libcamera-vid"], capture_output=True, text=True)
-        if libcamera_vid.returncode != 0:
-            recording_active = False
-            emit('recording_status', {'status': 'error', 'message': 'libcamera-vid not found. Install: sudo apt install -y libcamera-apps'})
-            return
+        # Stop preview and reconfigure camera for recording
+        with camera_lock:
+            camera.stop()
+            time.sleep(0.3)
+            
+            # Configure for recording (higher resolution)
+            video_config = camera.create_video_configuration(
+                main={"size": (1280, 720)},
+                controls={"FrameRate": 30}
+            )
+            camera.configure(video_config)
+            camera.start()
+            
+            # Start recording - Picamera2 records to file directly
+            from picamera2.encoders import H264Encoder
+            encoder = H264Encoder()
+            camera.start_recording(encoder, str(video_path))
         
-        cmd = ["libcamera-vid", "-t", "10000", "--width", "1280", "--height", "720",
-               "--framerate", "30", "--codec", "h264", "-o", str(video_path)]
-        
-        print(f"Starting recording: {' '.join(cmd)}")
-        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        time.sleep(0.5)
-        
-        if process.poll() is not None:
-            stdout, stderr = process.communicate()
-            error_msg = stderr.decode() if stderr else 'Recording failed'
-            # Filter vcgencmd errors
-            error_lines = [line for line in error_msg.split('\n') if 'vcgencmd' not in line.lower() and line.strip()]
-            error_msg = '\n'.join(error_lines) if error_lines else 'Recording failed - check camera connection'
-            recording_active = False
-            emit('recording_status', {'status': 'error', 'message': error_msg[:200]})
-            return
-        
+        recording_process = encoder
         emit('recording_status', {'status': 'recording', 'video_file': recording_file})
     except Exception as e:
         recording_active = False
@@ -366,12 +364,23 @@ def handle_start_recording():
 @socketio.on('stop_recording')
 def handle_stop_recording():
     """Stop recording and automatically process with MediaPipe"""
-    global recording_active, recording_file
+    global recording_active, recording_file, camera, recording_process
     
     try:
-        # Find and kill libcamera-vid process
-        result = subprocess.run(['pkill', '-f', 'libcamera-vid'], capture_output=True)
-        time.sleep(1)
+        if recording_process:
+            with camera_lock:
+                camera.stop_encoder()
+                time.sleep(0.3)
+                
+                # Reconfigure back to preview mode
+                preview_config = camera.create_video_configuration(
+                    main={"size": (640, 480)},
+                    controls={"FrameRate": 30}
+                )
+                camera.configure(preview_config)
+                camera.start()
+            
+            recording_process = None
         
         recording_active = False
         
@@ -415,6 +424,6 @@ if __name__ == '__main__':
     port = 8080
     print(f"Starting server on http://0.0.0.0:{port}")
     try:
-        socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
+    socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
     finally:
         cleanup()
