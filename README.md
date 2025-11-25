@@ -144,6 +144,34 @@ Each sensor has:
 
 ## Troubleshooting
 
+### NumPy Binary Incompatibility Error
+
+If you see an error like:
+```
+ValueError: numpy.dtype size changed, may indicate binary incompatibility. 
+Expected 96 from C header, got 88 from PyObject
+```
+
+This occurs when `simplejpeg` was compiled against a different numpy version than what's currently installed. To fix it:
+
+1. **Activate your virtual environment:**
+   ```bash
+   source venv/bin/activate
+   ```
+
+2. **Reinstall simplejpeg to rebuild it against the current numpy:**
+   ```bash
+   pip uninstall -y simplejpeg
+   pip install --no-cache-dir --force-reinstall simplejpeg
+   ```
+
+3. **Or run the setup script again** (which now handles this automatically):
+   ```bash
+   ./setup.sh
+   ```
+
+The root cause is that `simplejpeg` contains C extensions that must match the numpy version. When numpy is upgraded, these extensions need to be rebuilt.
+
 ### Device Not Found
 - Ensure the WiT IMU is powered on
 - Check that Bluetooth is enabled on your Raspberry Pi: `sudo systemctl status bluetooth`

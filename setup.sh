@@ -67,6 +67,12 @@ pip install --upgrade pip
 echo "== Installing Python requirements =="
 pip install -r "${PROJECT_ROOT}/requirements.txt"
 
+echo "== Fixing simplejpeg numpy compatibility (rebuilding if needed) =="
+# Force reinstall simplejpeg to ensure it's built against the venv's numpy version
+# This fixes the "numpy.dtype size changed" binary incompatibility error
+pip uninstall -y simplejpeg 2>/dev/null || true
+pip install --no-cache-dir --force-reinstall simplejpeg
+
 echo "== Creating helper directories (captures/, models/) =="
 mkdir -p "${PROJECT_ROOT}/captures" "${PROJECT_ROOT}/models"
 
