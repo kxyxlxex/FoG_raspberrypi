@@ -533,7 +533,7 @@
             document.getElementById('cameraPreview').style.display = 'block';
             document.getElementById('videoPreview').style.display = 'none';
             
-            socket.emit('start_video_recording');
+            socket.emit('start_recording');
         }
 
         function stopRecording() {
@@ -541,7 +541,7 @@
             
             document.getElementById('stopBtn').disabled = true;
             document.getElementById('recordingStatus').textContent = 'Stopping recording...';
-            socket.emit('stop_video_recording');
+            socket.emit('stop_recording');
         }
 
         socket.on('recording_status', (data) => {
