@@ -97,8 +97,43 @@ def init_camera():
     close_camera()
     time.sleep(0.5)
     
+    # Suppress camera driver stderr messages (pipeline errors, etc.)
+    _original_stderr = sys.stderr
     try:
-        camera = Picamera2()
+        _stderr_buffer = StringIO()
+        sys.stderr = _stderr_buffer
+        
+        try:
+            camera = Picamera2()
+            
+            # Check if camera info is available
+            try:
+                camera_info = camera.camera_properties
+                print(f"Camera detected: {camera_info.get('Model', 'Unknown')}")
+            except:
+                pass
+            
+        except Exception as e:
+            sys.stderr = _original_stderr
+            error_msg = str(e)
+            print(f"Camera initialization error: {error_msg}")
+            
+            # Check for specific error patterns
+            if "Failed to register camera" in error_msg or "pisp" in error_msg.lower():
+                print("\nTroubleshooting:")
+                print("1. Ensure camera is properly connected to the CSI port")
+                print("2. Try updating system firmware: sudo rpi-update")
+                print("3. Update camera drivers: sudo apt update && sudo apt upgrade")
+                print("4. Check camera module compatibility with your Pi model")
+                print("5. Verify camera is enabled: sudo raspi-config > Interface Options > Camera")
+            
+            close_camera()
+            camera = None
+            return
+        
+        sys.stderr = _original_stderr
+        
+        # Try different configurations
         configs = [
             lambda: camera.create_video_configuration(
                 main={"size": (640, 480), "format": "RGB888"},
@@ -115,21 +150,23 @@ def init_camera():
             lambda: camera.create_video_configuration(),
         ]
         
-        for config_func in configs:
+        for i, config_func in enumerate(configs):
             try:
                 video_config = config_func()
                 camera.configure(video_config)
                 camera.start()
-                print("Camera initialized successfully")
+                print(f"Camera initialized successfully with config {i+1}")
                 return
             except Exception as e:
-                print(f"Config failed: {e}")
+                print(f"Config {i+1} failed: {e}")
                 continue
         
         close_camera()
         camera = None
+        print("All camera configurations failed. Camera may not be compatible or properly configured.")
     except Exception as e:
-        print(f"Camera initialization error: {e}")
+        sys.stderr = _original_stderr
+        print(f"Unexpected camera initialization error: {e}")
         close_camera()
         camera = None
 
