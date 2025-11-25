@@ -288,11 +288,15 @@
             <div class="card">
                 <h2>Camera View</h2>
                 <div style="margin-bottom: 15px;">
-                    <div style="background: #000; border-radius: 5px; padding: 10px; min-height: 200px; display: flex; align-items: center; justify-content: center; color: #666; margin-bottom: 15px;">
-                        <div id="cameraStatus">Camera ready</div>
+                    <div style="background: #000; border-radius: 5px; padding: 10px; min-height: 300px; margin-bottom: 15px; position: relative; overflow: hidden;">
+                        <img id="cameraStream" src="/camera_stream" style="width: 100%; height: 100%; object-fit: contain; display: none;" alt="Camera stream">
+                        <div id="cameraStatus" style="position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #666;">Camera ready - Click 'Start Camera' to view</div>
                     </div>
                     <div style="display: flex; gap: 10px; flex-wrap: wrap;">
-                        <button class="btn btn-primary" id="recordBtn" onclick="startRecording()">Start Recording</button>
+                        <button class="btn btn-primary" id="startCameraBtn" onclick="startCameraStream()">Start Camera</button>
+                        <button class="btn btn-danger" id="stopCameraBtn" onclick="stopCameraStream()" style="display: none;">Stop Camera</button>
+                        <button class="btn btn-primary" id="testCameraBtn" onclick="testCamera()">Test Camera</button>
+                        <button class="btn btn-primary" id="recordBtn" onclick="startRecording()" disabled>Start Recording</button>
                         <button class="btn btn-danger" id="stopBtn" onclick="stopRecording()" disabled>Stop Recording</button>
                         <button class="btn btn-primary" id="processBtn" onclick="processVideo()" disabled>Process with MediaPipe</button>
                     </div>
@@ -521,6 +525,65 @@
         // Camera recording functions
         let recordingInProgress = false;
         let currentVideoFile = null;
+        let cameraStreamActive = false;
+
+        function startCameraStream() {
+            if (cameraStreamActive) return;
+            
+            cameraStreamActive = true;
+            document.getElementById('startCameraBtn').style.display = 'none';
+            document.getElementById('stopCameraBtn').style.display = 'inline-block';
+            document.getElementById('cameraStatus').style.display = 'none';
+            document.getElementById('cameraStream').style.display = 'block';
+            document.getElementById('recordBtn').disabled = false;
+            
+            // Start the stream
+            const streamImg = document.getElementById('cameraStream');
+            streamImg.src = '/camera_stream?' + new Date().getTime(); // Force reload
+            
+            socket.emit('start_camera_stream');
+        }
+
+        function stopCameraStream() {
+            if (!cameraStreamActive) return;
+            
+            cameraStreamActive = false;
+            document.getElementById('startCameraBtn').style.display = 'inline-block';
+            document.getElementById('stopCameraBtn').style.display = 'none';
+            document.getElementById('cameraStream').style.display = 'none';
+            document.getElementById('cameraStatus').style.display = 'block';
+            document.getElementById('cameraStatus').textContent = 'Camera stopped';
+            document.getElementById('recordBtn').disabled = true;
+            
+            socket.emit('stop_camera_stream');
+        }
+
+        socket.on('camera_stream_status', (data) => {
+            if (data.status === 'started') {
+                console.log('Camera stream started');
+            } else if (data.status === 'stopped') {
+                console.log('Camera stream stopped');
+            }
+        });
+
+        function testCamera() {
+            document.getElementById('cameraStatus').textContent = 'Testing camera...';
+            document.getElementById('recordingStatus').textContent = 'Running camera diagnostics...';
+            document.getElementById('recordingStatus').style.color = '#666';
+            socket.emit('test_camera');
+        }
+
+        socket.on('camera_test', (data) => {
+            if (data.status === 'success') {
+                document.getElementById('cameraStatus').textContent = 'Camera OK';
+                document.getElementById('recordingStatus').textContent = data.message + (data.details ? ': ' + data.details : '');
+                document.getElementById('recordingStatus').style.color = '#333';
+            } else {
+                document.getElementById('cameraStatus').textContent = 'Camera Error';
+                document.getElementById('recordingStatus').textContent = data.message + (data.details ? ': ' + data.details : '');
+                document.getElementById('recordingStatus').style.color = '#666';
+            }
+        });
 
         function startRecording() {
             if (recordingInProgress) return;

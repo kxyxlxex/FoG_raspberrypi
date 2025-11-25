@@ -4,7 +4,7 @@ Flask web server for WiT IMU Bluetooth data visualization
 Runs on Raspberry Pi and connects to BWT901BLE5.0 device
 """
 
-from flask import Flask, render_template, send_file
+from flask import Flask, render_template, send_file, Response
 from flask_socketio import SocketIO, emit
 import asyncio
 import threading
@@ -29,6 +29,7 @@ loop = None
 # Video recording state
 recording_process = None
 current_video_file = None
+camera_stream_process = None
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -345,23 +346,63 @@ def handle_start_video_recording():
             emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
             return
         
+        # First, test if camera is available
+        test_cmd = ["libcamera-hello", "--list-cameras"]
+        try:
+            test_result = subprocess.run(test_cmd, capture_output=True, text=True, timeout=5)
+            if test_result.returncode != 0:
+                error_msg = f"Camera not detected. Error: {test_result.stderr}"
+                print(error_msg)
+                emit('recording_status', {'status': 'error', 'message': error_msg})
+                return
+            print(f"Camera test output: {test_result.stdout}")
+        except FileNotFoundError:
+            error_msg = "libcamera-hello not found. Install with: sudo apt install -y libcamera-apps"
+            print(error_msg)
+            emit('recording_status', {'status': 'error', 'message': error_msg})
+            return
+        except subprocess.TimeoutExpired:
+            error_msg = "Camera test timed out. Camera may not be responding."
+            print(error_msg)
+            emit('recording_status', {'status': 'error', 'message': error_msg})
+            return
+        
         # Generate unique filename
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         current_video_file = f"capture_{timestamp}.mp4"
         video_path = CAPTURE_DIR / current_video_file
         
         # Start recording with libcamera-vid (default 10 seconds, can be adjusted)
+        # Camera Module v3 supports higher resolutions, but we'll use 1280x720 for compatibility
         cmd = [
             "libcamera-vid",
             "-t", "10000",  # 10 seconds
             "--width", "1280",
             "--height", "720",
             "--framerate", "30",
+            "--codec", "h264",  # Explicit codec for Camera Module v3
             "-o", str(video_path)
         ]
         
         print(f"Starting video recording to {video_path}")
-        recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        recording_process = subprocess.Popen(
+            cmd, 
+            stdout=subprocess.PIPE, 
+            stderr=subprocess.PIPE,
+            text=True
+        )
+        
+        # Check immediately if process failed to start
+        time.sleep(0.5)  # Give it a moment to start
+        if recording_process.poll() is not None:
+            # Process already finished (error)
+            stdout, stderr = recording_process.communicate()
+            error_msg = f"Camera recording failed: {stderr or stdout or 'Unknown error'}"
+            print(f"Camera error: {error_msg}")
+            emit('recording_status', {'status': 'error', 'message': error_msg})
+            recording_process = None
+            return
+        
         emit('recording_status', {'status': 'recording', 'video_file': current_video_file})
         
     except FileNotFoundError:
@@ -384,14 +425,30 @@ def handle_stop_video_recording():
         if recording_process and recording_process.poll() is None:
             # Send SIGTERM to stop recording gracefully
             recording_process.terminate()
-            recording_process.wait(timeout=5)
-            print(f"Recording stopped. Video saved: {current_video_file}")
-            emit('recording_status', {'status': 'stopped', 'video_file': current_video_file})
+            try:
+                stdout, stderr = recording_process.communicate(timeout=5)
+                if stderr:
+                    print(f"Camera stderr: {stderr}")
+            except subprocess.TimeoutExpired:
+                recording_process.kill()
+                recording_process.wait()
+            
+            # Check if file was created
+            video_path = CAPTURE_DIR / current_video_file
+            if video_path.exists() and video_path.stat().st_size > 0:
+                print(f"Recording stopped. Video saved: {current_video_file} ({video_path.stat().st_size} bytes)")
+                emit('recording_status', {'status': 'stopped', 'video_file': current_video_file})
+            else:
+                error_msg = f"Recording stopped but no video file created or file is empty"
+                print(error_msg)
+                emit('recording_status', {'status': 'error', 'message': error_msg})
         else:
             emit('recording_status', {'status': 'error', 'message': 'No recording in progress'})
     except Exception as e:
         error_msg = f"Error stopping recording: {str(e)}"
         print(error_msg)
+        import traceback
+        traceback.print_exc()
         emit('recording_status', {'status': 'error', 'message': error_msg})
     finally:
         recording_process = None
@@ -455,6 +512,104 @@ def download_file(filename):
     except Exception as e:
         return f"Error serving file: {str(e)}", 500
 
+@app.route('/camera_stream')
+def camera_stream():
+    """Stream live camera feed as MJPEG using frame-by-frame capture"""
+    def generate():
+        while True:
+            try:
+                # Capture a single JPEG frame using libcamera-still
+                # This works reliably with Camera Module v3
+                cmd = [
+                    "libcamera-still",
+                    "--width", "640",
+                    "--height", "480",
+                    "--timeout", "1",
+                    "--nopreview",
+                    "--output", "-"  # Output to stdout
+                ]
+                
+                result = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    timeout=1
+                )
+                
+                if result.returncode == 0 and result.stdout:
+                    # Yield the frame in MJPEG format
+                    yield (b'--frame\r\n'
+                           b'Content-Type: image/jpeg\r\n\r\n' + 
+                           result.stdout + b'\r\n')
+                    time.sleep(0.033)  # ~30 FPS
+                else:
+                    # If capture fails, wait a bit and retry
+                    time.sleep(0.1)
+                    
+            except subprocess.TimeoutExpired:
+                time.sleep(0.1)
+                continue
+            except Exception as e:
+                print(f"Camera stream frame error: {e}")
+                time.sleep(0.1)
+                continue
+    
+    return Response(generate(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+@socketio.on('start_camera_stream')
+def handle_start_camera_stream():
+    """Start camera stream"""
+    print("Camera stream requested by client")
+    emit('camera_stream_status', {'status': 'started', 'url': '/camera_stream'})
+
+@socketio.on('stop_camera_stream')
+def handle_stop_camera_stream():
+    """Stop camera stream"""
+    print("Camera stream stop requested by client")
+    emit('camera_stream_status', {'status': 'stopped'})
+
+@socketio.on('test_camera')
+def handle_test_camera():
+    """Test if camera is available and working"""
+    try:
+        # Test 1: Check if libcamera tools are installed
+        try:
+            result = subprocess.run(["which", "libcamera-hello"], capture_output=True, text=True)
+            if result.returncode != 0:
+                emit('camera_test', {'status': 'error', 'message': 'libcamera-apps not installed. Run: sudo apt install -y libcamera-apps'})
+                return
+        except Exception as e:
+            emit('camera_test', {'status': 'error', 'message': f'Error checking libcamera: {str(e)}'})
+            return
+        
+        # Test 2: List available cameras
+        try:
+            result = subprocess.run(
+                ["libcamera-hello", "--list-cameras"],
+                capture_output=True,
+                text=True,
+                timeout=5
+            )
+            if result.returncode == 0:
+                emit('camera_test', {
+                    'status': 'success',
+                    'message': 'Camera detected successfully',
+                    'details': result.stdout
+                })
+            else:
+                emit('camera_test', {
+                    'status': 'error',
+                    'message': 'Camera not detected',
+                    'details': result.stderr or result.stdout
+                })
+        except subprocess.TimeoutExpired:
+            emit('camera_test', {'status': 'error', 'message': 'Camera test timed out - camera may not be responding'})
+        except Exception as e:
+            emit('camera_test', {'status': 'error', 'message': f'Error testing camera: {str(e)}'})
+            
+    except Exception as e:
+        emit('camera_test', {'status': 'error', 'message': f'Unexpected error: {str(e)}'})
+
 def auto_connect_on_startup():
     """Automatically scan and connect to IMU device when server starts"""
     global device_thread
@@ -486,12 +641,8 @@ if __name__ == '__main__':
     port = 8080
     print("Starting WiT IMU Web Server...")
     print(f"Open your browser and navigate to: http://0.0.0.0:{port}")
-    print("Make sure your WiT IMU device is powered on and nearby")
-    print("The server will automatically scan and connect to your IMU device...")
-    
-    # Start auto-connect in a background thread
-    auto_connect_thread = threading.Thread(target=auto_connect_on_startup, daemon=True)
-    auto_connect_thread.start()
+    print("IMU scanning will only start when you click 'Scan & Connect' button")
+    print("Camera stream available at: http://0.0.0.0:{port}/camera_stream")
     
     socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
 
