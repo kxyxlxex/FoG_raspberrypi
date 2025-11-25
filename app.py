@@ -298,18 +298,44 @@ def download_file(filename):
     except Exception as e:
         return f"Error: {str(e)}", 500
 
+def find_libcamera_command(cmd_name):
+    """Find libcamera command in common locations"""
+    # Try which first
+    try:
+        result = subprocess.run(["which", cmd_name], capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout.strip()
+    except:
+        pass
+    
+    # Try common paths
+    common_paths = ["/usr/bin/", "/usr/local/bin/"]
+    for path in common_paths:
+        full_path = path + cmd_name
+        if Path(full_path).exists():
+            return full_path
+    
+    # Try running directly (might be in PATH but which fails)
+    try:
+        test_result = subprocess.run([cmd_name, "--help"], capture_output=True, timeout=1)
+        if test_result.returncode == 0 or test_result.returncode == 1:  # --help usually returns 1
+            return cmd_name
+    except:
+        pass
+    
+    return None
+
 @app.route('/camera_stream')
 def camera_stream():
     # Check if libcamera-still is available
-    try:
-        subprocess.run(["which", "libcamera-still"], capture_output=True, check=True)
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return "libcamera-apps not installed. Run: sudo apt install -y libcamera-apps", 503
+    libcamera_still = find_libcamera_command("libcamera-still")
+    if not libcamera_still:
+        return "libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps", 503
     
     def generate():
         while True:
             try:
-                cmd = ["libcamera-still", "--width", "640", "--height", "480", 
+                cmd = [libcamera_still, "--width", "640", "--height", "480", 
                        "--timeout", "1", "--nopreview", "--output", "-"]
                 result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1)
                 if result.returncode == 0 and result.stdout:
@@ -332,17 +358,28 @@ def camera_stream():
 @socketio.on('start_camera_stream')
 def handle_start_camera_stream():
     # Check if libcamera-still is available before starting
+    libcamera_still = find_libcamera_command("libcamera-still")
+    if not libcamera_still:
+        emit('camera_stream_status', {
+            'status': 'error', 
+            'message': 'libcamera-still not found. libcamera-apps may not be installed or not in PATH. Run: sudo apt install -y libcamera-apps'
+        })
+        return
+    
+    # Check if camera is enabled
     try:
-        result = subprocess.run(["which", "libcamera-still"], capture_output=True, text=True)
-        if result.returncode != 0:
+        result = subprocess.run(["vcgencmd", "get_camera"], capture_output=True, text=True, timeout=2)
+        if "detected=1" not in result.stdout:
             emit('camera_stream_status', {
-                'status': 'error', 
-                'message': 'libcamera-apps not installed. Run: sudo apt install -y libcamera-apps'
+                'status': 'error',
+                'message': 'Camera not detected. Check camera connection and enable in raspi-config or /boot/config.txt'
             })
             return
+    except FileNotFoundError:
+        # vcgencmd might not be available, but continue anyway
+        pass
     except Exception as e:
-        emit('camera_stream_status', {'status': 'error', 'message': f'Error checking camera: {str(e)}'})
-        return
+        print(f"Warning: Could not check camera status: {e}")
     
     emit('camera_stream_status', {'status': 'started', 'url': '/camera_stream'})
 
@@ -356,24 +393,34 @@ def handle_test_camera():
     diagnostics = []
     
     # Check 1: Is libcamera-hello installed?
-    try:
-        which_result = subprocess.run(["which", "libcamera-hello"], capture_output=True, text=True)
-        if which_result.returncode != 0:
-            emit('camera_test', {
-                'status': 'error', 
-                'message': 'libcamera-apps not installed',
-                'details': 'Run: sudo apt install -y libcamera-apps',
-                'diagnostics': ['❌ libcamera-hello not found in PATH']
-            })
-            return
-        diagnostics.append('✅ libcamera-hello found')
-    except Exception as e:
-        emit('camera_test', {'status': 'error', 'message': f'Error checking libcamera: {str(e)}'})
+    libcamera_hello = find_libcamera_command("libcamera-hello")
+    if not libcamera_hello:
+        emit('camera_test', {
+            'status': 'error', 
+            'message': 'libcamera-hello not found',
+            'details': 'libcamera-apps may be installed but commands not in PATH. Try: sudo apt install -y libcamera-apps',
+            'diagnostics': ['❌ libcamera-hello not found']
+        })
         return
+    diagnostics.append(f'✅ libcamera-hello found at: {libcamera_hello}')
     
-    # Check 2: Can we list cameras?
+    # Check 2: Is camera hardware enabled?
     try:
-        result = subprocess.run(["libcamera-hello", "--list-cameras"], capture_output=True, text=True, timeout=5)
+        vcgencmd_result = subprocess.run(["vcgencmd", "get_camera"], capture_output=True, text=True, timeout=2)
+        if "detected=1" in vcgencmd_result.stdout:
+            diagnostics.append('✅ Camera hardware detected')
+        elif "detected=0" in vcgencmd_result.stdout:
+            diagnostics.append('❌ Camera hardware not detected - check connection')
+        else:
+            diagnostics.append('⚠️ Could not determine camera hardware status')
+    except FileNotFoundError:
+        diagnostics.append('⚠️ vcgencmd not available (may not be on Raspberry Pi)')
+    except Exception as e:
+        diagnostics.append(f'⚠️ Could not check camera hardware: {str(e)}')
+    
+    # Check 3: Can we list cameras?
+    try:
+        result = subprocess.run([libcamera_hello, "--list-cameras"], capture_output=True, text=True, timeout=5)
         if result.returncode == 0:
             output = result.stdout.strip()
             if output:
