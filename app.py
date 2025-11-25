@@ -424,6 +424,6 @@ if __name__ == '__main__':
     port = 8080
     print(f"Starting server on http://0.0.0.0:{port}")
     try:
-    socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
+        socketio.run(app, host='0.0.0.0', port=port, debug=False, allow_unsafe_werkzeug=True)
     finally:
         cleanup()
