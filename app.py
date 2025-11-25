@@ -24,6 +24,7 @@ loop = None
 recording_process = None
 current_video_file = None
 preview_process = None
+recording_active = False  # Flag to pause preview during recording
 CAPTURE_DIR = Path("captures")
 CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -260,12 +261,16 @@ def handle_disconnect_device():
 
 @socketio.on('start_video_recording')
 def handle_start_video_recording():
-    global recording_process, current_video_file
+    global recording_process, current_video_file, recording_active
     
     try:
         if recording_process and recording_process.poll() is None:
             emit('recording_status', {'status': 'error', 'message': 'Recording already in progress'})
             return
+        
+        # Pause preview to free up camera
+        recording_active = True
+        time.sleep(0.5)  # Give preview time to release camera
         
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         current_video_file = f"capture_{timestamp}.mp4"
@@ -273,23 +278,47 @@ def handle_start_video_recording():
         
         libcamera_vid = find_libcamera_command("libcamera-vid")
         if not libcamera_vid:
+            recording_active = False
             emit('recording_status', {'status': 'error', 'message': 'Video recording command not found. Run: sudo apt install -y libcamera-apps'})
             return
         
-        # Optimize recording: use lower latency settings and suppress vcgencmd errors
+        # Optimize recording: use lower latency settings
         cmd = [libcamera_vid, "-t", "10000", "--width", "1280", "--height", "720", 
                "--framerate", "30", "--codec", "h264", "--inline", "-o", str(video_path)]
         
         print(f"Starting video recording: {' '.join(cmd)}")
-        # Suppress stderr to hide vcgencmd errors and other noise
-        recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        
+        # Capture stderr to see actual errors, but filter vcgencmd noise
+        recording_process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         time.sleep(0.5)
         
         if recording_process.poll() is not None:
             stdout, stderr = recording_process.communicate()
-            error_msg = stderr or stdout or 'Recording failed'
+            # Filter out vcgencmd errors but keep real errors
+            if stderr:
+                # Remove vcgencmd error lines
+                error_lines = [line for line in stderr.split('\n') 
+                              if 'vcgencmd' not in line.lower() and line.strip()]
+                error_msg = '\n'.join(error_lines) if error_lines else stderr
+            else:
+                error_msg = stdout if stdout else 'Recording failed - check camera connection and permissions'
+            
+            # Check for common errors and provide helpful messages
+            error_lower = error_msg.lower()
+            if 'device or resource busy' in error_lower or 'pipeline handler in use' in error_lower:
+                error_msg = 'Camera is busy. Please wait a moment and try again, or refresh the page to stop the preview.'
+            elif 'no camera' in error_lower or 'camera not detected' in error_lower:
+                error_msg = 'Camera not detected. Check camera connection and run: sudo raspi-config > Interface Options > Camera > Enable'
+            elif not error_msg.strip():
+                error_msg = 'Recording failed - check camera connection and permissions'
+            
+            # Clean up error message
+            error_msg = error_msg.strip() or 'Recording failed - check camera connection and permissions'
             print(f"Recording failed: {error_msg}")
-            emit('recording_status', {'status': 'error', 'message': error_msg})
+            if stderr and 'vcgencmd' in stderr.lower():
+                print("(vcgencmd errors suppressed)")
+            recording_active = False  # Resume preview
+            emit('recording_status', {'status': 'error', 'message': error_msg[:200]})  # Limit message length
             recording_process = None
             return
         
@@ -301,7 +330,7 @@ def handle_start_video_recording():
 
 @socketio.on('stop_video_recording')
 def handle_stop_video_recording():
-    global recording_process, current_video_file
+    global recording_process, current_video_file, recording_active
     
     try:
         if recording_process and recording_process.poll() is None:
@@ -324,6 +353,7 @@ def handle_stop_video_recording():
     except Exception as e:
         emit('recording_status', {'status': 'error', 'message': str(e)})
     finally:
+        recording_active = False  # Resume preview
         recording_process = None
 
 @app.route('/camera_preview')
@@ -334,7 +364,13 @@ def camera_preview():
         return "Camera not available", 503
     
     def generate():
+        global recording_active
         while True:
+            # Pause preview if recording is active
+            if recording_active:
+                time.sleep(0.5)
+                continue
+                
             try:
                 cmd = [libcamera_still, "--width", "640", "--height", "480", 
                        "--timeout", "1", "--nopreview", "--output", "-"]
